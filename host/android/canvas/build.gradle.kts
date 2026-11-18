@@ -62,6 +62,7 @@ android {
             "../../../packages/recording/android", "../../../packages/recording/test",
             "../../../packages/speech-recognition/android", "../../../packages/speech-recognition/test",
             "../../../packages/speech-synthesis/android", "../../../packages/speech-synthesis/test",
+            "../../../packages/pinkoo-nag/android", "../../../packages/pinkoo-nag/test",
         ))
         if (testTranslation) getByName("test").kotlin.directories.addAll(listOf(
             "../../../packages/translation/android", "../../../packages/translation/test",
