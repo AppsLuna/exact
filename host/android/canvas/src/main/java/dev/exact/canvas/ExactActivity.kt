@@ -160,6 +160,7 @@ open class ExactActivity : Activity() {
         Exact.unshown = false
         take()
         super.onCreate(state)
+        Activations.overLock(this, intent)
         nativeState = state?.getBundle("exact.hosted")
         moduleState = state?.getBundle("exact.moduleOwners")
         // Activity releases its non-configuration instance on resume; module owners stay lazy beyond it.
@@ -238,6 +239,7 @@ open class ExactActivity : Activity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        Activations.overLock(this, intent)
         received(intent)
     }
 
