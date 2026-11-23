@@ -956,15 +956,18 @@ const lightColour = (css) => {
   return (y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y) > 49;
 };
 
-/** How much smaller than it shows Android 12's starting window lays its icon drawable out: as an adaptive icon's
- * 108 dp layer, shown 192 dp wide where no icon background is set (and, on stock Android, cut to a circle that wide).
- * The documented "288 dp, fit in a 192 dp circle" drew a picture at two thirds of its width; this factor was measured
- * on an Android 16 emulator, an Android 14 phone (HyperOS, which does not cut it) and an Android 17 emulator. */
-const SPLASH_ICON_SCALE = 108 / 192;
+/** Android's densities, in px a dp, each with the launch picture shrunk to it by area. Android 12's starting window
+ * (the shell's `SplashscreenIconDrawableFactory`) draws a still icon once into a bitmap 108 dp across and shows it
+ * 192 dp wide, enlarged 1.78 times, so any picture blurs (on a 300 dpi phone it showed its pixels beside the app's
+ * first frame). An `Animatable` icon is drawn live instead, as an adaptive icon's foreground 288 dp across round the
+ * 192 dp icon, cut to its mask (a circle on stock Android, not on HyperOS): so the icon is a one-frame `animation-list`
+ * with the picture at its `width` in its middle, its frame 0 ms so the platform's own exit waits for nothing. */
+const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
 
 /** Generate the system starting window's day and night resources (LLP 1115.001 D3.6).
  * The starting window uses the device's night mode even when the app sets userInterfaceStyle.
- * Before API 31 the picture is centred on the window. Android 12+ scales and masks its splash icon. */
+ * Before API 31 the picture is centred on the window. Android 12+ masks its splash icon and, as the icon is an
+ * `animation-list`, draws it live at its `width`, from each density's own file ([DENSITIES]). */
 export function androidLaunch(manifest, res, dir = '.') {
   rmSync(res, { recursive: true, force: true });
   const named = schemeColours(manifest, 'background_color', null);
@@ -979,7 +982,7 @@ export function androidLaunch(manifest, res, dir = '.') {
   const scheme = (css) => `    <color name="exact_launch">${androidColour(css)}</color>\n    <bool name="exact_launch_light">${lightColour(css)}</bool>\n`;
   const files = [], qualifier = { light: '', dark: '-night' };
   if (image) {
-    const layers = (items) => `<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n${items}</layer-list>\n`;
+    const ns = 'xmlns:android="http://schemas.android.com/apk/res/android"';
     let picture;
     for (const s of ['light', 'dark']) {
       const asset = s === 'light' ? image : image.color_scheme_dark;
@@ -987,14 +990,17 @@ export function androidLaunch(manifest, res, dir = '.') {
         const file = resolve(dir, asset.src), bytes = readFileSync(file);
         picture = decodePng(bytes);
         files.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
-        // Up to xxxhdpi's four pixels per dp, without enlarging the PNG.
-        const px = Math.min(picture.width, Math.round(image.width * 4));
-        write(`drawable${qualifier[s]}-nodpi/exact_launch_picture.png`, encodePng(resize(picture, px, Math.max(1, Math.round(picture.height * px / picture.width)))));
+        // Each density's file, its height following its aspect, never enlarged: the first the picture cannot fill takes
+        // it as it is, and a denser screen scales that one as it loads it
+        for (const [density, scale] of Object.entries(DENSITIES)) {
+          const px = Math.min(picture.width, Math.round(image.width * scale));
+          write(`drawable${qualifier[s]}-${density}/exact_launch_picture.png`, encodePng(px === picture.width ? picture : resize(picture, px, Math.max(1, Math.round(picture.height * px / picture.width)))));
+          if (px === picture.width) break;
+        }
       }
-      const size = (scale) => `android:width="${+(image.width * scale).toFixed(2)}dp" android:height="${+(image.width * picture.height / picture.width * scale).toFixed(2)}dp"`;
-      if (asset) write(`drawable${qualifier[s]}/exact_launch_icon.xml`, layers(`    <item ${size(SPLASH_ICON_SCALE)} android:gravity="center" android:drawable="@drawable/exact_launch_picture" />\n`));
-      write(`drawable${qualifier[s]}/exact_launch_window.xml`, layers(`    <item android:drawable="${colour(s) ? '@color/exact_launch' : '?android:attr/colorBackground'}" />\n` +
-        `    <item ${size(1)} android:gravity="center" android:drawable="@drawable/exact_launch_picture" />\n`));
+      const centred = `android:width="${+image.width.toFixed(2)}dp" android:height="${+(image.width * picture.height / picture.width).toFixed(2)}dp" android:gravity="center" android:drawable="@drawable/exact_launch_picture"`;
+      if (asset) write(`drawable${qualifier[s]}/exact_launch_icon.xml`, `<animation-list ${ns} android:oneshot="true">\n    <item android:duration="0">\n        <layer-list>\n            <item ${centred} />\n        </layer-list>\n    </item>\n</animation-list>\n`);
+      write(`drawable${qualifier[s]}/exact_launch_window.xml`, `<layer-list ${ns}>\n    <item android:drawable="${colour(s) ? '@color/exact_launch' : '?android:attr/colorBackground'}" />\n    <item ${centred} />\n</layer-list>\n`);
     }
   }
   const item = (name, value) => `        <item name="android:${name}">${value}</item>`;
