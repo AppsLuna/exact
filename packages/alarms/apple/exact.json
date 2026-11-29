@@ -13,14 +13,31 @@
   "shapes": {
     "AppleAlarmStatus": {
       "authorizationState": "enum<notDetermined|denied|authorized>"
+    },
+    "AlarmPress": {
+      "tag": "string",
+      "button": "enum<stop|open>",
+      "at": "number"
     }
   },
   "options": {
     "scheduleAlarm": {
-      "tintColor": "string"
+      "tintColor": "string",
+      "sound": "string",
+      "open": "string",
+      "openLabel": "string"
     }
   },
-  "names": [],
+  "names": [
+    {
+      "source": "alarmPresses",
+      "live": true,
+      "answers": "AlarmPress[]",
+      "substitute": {
+        "default": []
+      }
+    }
+  ],
   "views": [],
   "hatches": [
     "alarmConfiguration"

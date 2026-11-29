@@ -19,21 +19,69 @@
 //   `AlarmAttributes.swift`, compiled into this module on iOS.
 // - Tier 3 (D6): `AlarmsModule.alarmConfiguration(_:)` receives each
 //   configuration before `schedule(id:configuration:)`.
+// - pinkoo C20: `apple.sound` names a sound the app bundles; `apple.open`
+//   gives the alert an "open" button (`.custom`), whose intent stops the ring
+//   and opens the app at that location; every alarm carries a stop intent.
+//   Both intents are the app's intents module's (host/apple/intents.mjs,
+//   `ExactAlarmIntents`), which AlarmKit runs in the app's process, perhaps
+//   before any session loads this module: they reach `exact_alarms_press`
+//   below, which keeps each press for `alarmPresses`. A notification's
+//   background action, the person's act, may schedule and resume.
 import ExactPackage
 import Foundation
 #if os(iOS)
 import ActivityKit
 import AlarmKit
+import AppIntents
 import SwiftUI
 #endif
+
+/// One of an alarm's buttons pressed (pinkoo C20): the app's intents module's stop or open intent hands it here,
+/// as JSON `{"alarm": <AlarmKit id>, "tag", "button": "stop" | "open"}`. The ring stops, and the press is kept.
+@_cdecl("exact_alarms_press")
+public func exactAlarmsPress(_ json: UnsafePointer<CChar>) {
+    guard let data = String(cString: json).data(using: .utf8),
+          let press = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] else { return }
+    AlarmsModule.pressed(press)
+}
 
 public final class AlarmsModule: ExactPackage {
     private let context: ExactPackageContext
     private var watching: [Task<Void, Never>] = []
+    private var pressing: NSObjectProtocol?
 
     public init(context: ExactPackageContext) {
         self.context = context
+        let changed = context.changed
+        pressing = NotificationCenter.default.addObserver(forName: Self.pressedNote, object: nil, queue: .main) { _ in
+            changed("alarms.alarmPresses")
+        }
     }
+
+    // MARK: the presses (pinkoo C20)
+
+    private static let pressesKey = "exact.alarms.presses", pressedNote = Notification.Name("exact.alarms.pressed")
+    /// What she pressed on an alarm, oldest first: the last 64 of the last 8 days, in the app's defaults.
+    static var presses: [[String: Any]] {
+        get { UserDefaults.standard.array(forKey: pressesKey) as? [[String: Any]] ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: pressesKey) }
+    }
+
+    /// A press of an alarm's stop or open button, from `exact_alarms_press`: its ring ends (AlarmKit may have ended
+    /// it already), and the press is kept for `alarmPresses`.
+    static func pressed(_ press: [String: String]) {
+        #if os(iOS)
+        if #available(iOS 26.0, *), let id = press["alarm"].flatMap(UUID.init(uuidString:)) { try? AlarmManager.shared.stop(id: id) }
+        #endif
+        guard let tag = press["tag"], let button = press["button"], ["stop", "open"].contains(button) else { return }
+        let now = Date().timeIntervalSince1970 * 1000
+        let kept = presses.filter { ($0["at"] as? Double ?? 0) > now - 8 * 86_400_000 } + [["tag": tag, "button": button, "at": now]]
+        presses = Array(kept.suffix(64))
+        NotificationCenter.default.post(name: pressedNote, object: nil)
+    }
+
+    /// Who may set an alarm (D7): the person, in the app or through a notification's background action.
+    private static func persons(_ origin: String) -> Bool { origin == "app" || origin == "action" }
 
     /// AlarmKit draws an alarm's countdown with the host's extension, which a build without alarms
     /// (`--extensions` leaving them out) does not package: the module is then unavailable, and refuses.
@@ -57,6 +105,7 @@ public final class AlarmsModule: ExactPackage {
             switch name {
             case "alarmStatusSync": watch(); return status()
             case "alarmsSync": watch(); return ["exact:answer": alarms()]
+            case "alarmPressesSync": return ["exact:answer": Self.presses]
             default: return ["error": "NotSupportedError"]
             }
         }
@@ -64,6 +113,7 @@ public final class AlarmsModule: ExactPackage {
         switch name {
         case "alarmStatusSync": return ["available": false, "state": "unknown", "countdown": false]
         case "alarmsSync": return ["exact:answer": [Any]()]
+        case "alarmPressesSync": return ["exact:answer": Self.presses]
         default: return ["error": "NotSupportedError"]
         }
     }
@@ -74,11 +124,14 @@ public final class AlarmsModule: ExactPackage {
         guard shown else { return }
         context.changed("alarms.alarmStatus")
         context.changed("alarms.alarms")
+        context.changed("alarms.alarmPresses")
     }
 
     public func destroy(_ done: @escaping () -> Void) {
         watching.forEach { $0.cancel() }
         watching = []
+        pressing.map(NotificationCenter.default.removeObserver)
+        pressing = nil
         done()
     }
 
@@ -92,6 +145,16 @@ public final class AlarmsModule: ExactPackage {
     @available(iOS 26.0, *)
     public static func alarmConfiguration(_ hatch: @escaping (inout AlarmManager.AlarmConfiguration<ExactAlarmMetadata>) -> Void) {
         Self.hatch = hatch
+    }
+
+    /// The intent of one of an alarm's buttons (pinkoo C20): the app's intents module's `ExactAlarmIntents` makes it,
+    /// asked by name since this module cannot name its types (as ExactIndexMirror asks `ExactIntentsHooks`). Nil when
+    /// the build compiled no such module.
+    @available(iOS 26.0, *)
+    private static func intent(_ args: [String: String]) -> (any LiveActivityIntent)? {
+        guard let factory = NSClassFromString("ExactAlarmIntents") as? NSObject.Type,
+              let made = factory.perform(NSSelectorFromString("intent:"), with: args as NSDictionary)?.takeUnretainedValue() else { return nil }
+        return made as? any LiveActivityIntent
     }
 
     @available(iOS 26.0, *)
@@ -110,6 +173,7 @@ public final class AlarmsModule: ExactPackage {
         switch name {
         case "alarmStatus": return status()
         case "alarms": return ["exact:answer": alarms()]
+        case "alarmPresses": return ["exact:answer": Self.presses]
         case "requestAlarmPermission":
             _ = try? await AlarmManager.shared.requestAuthorization()
             return status()
@@ -203,14 +267,17 @@ public final class AlarmsModule: ExactPackage {
 
     @available(iOS 26.0, *)
     private func schedule(_ args: [String: Any], origin: String) async -> [String: Any] {
-        // Only the person sets an alarm (D7); the runner refuses first, this holds for data code too.
-        guard origin == "app" else { return ["error": "NotAllowedError"] }
+        // Only the person sets an alarm (D7): in the app, or through a notification's background action, which is her
+        // act (pinkoo C20); the runner refuses first, this holds for data code too.
+        guard Self.persons(origin) else { return ["error": "NotAllowedError"] }
         guard let tag = args["tag"] as? String, let title = args["title"] as? String, !title.isEmpty else {
             return ["error": "TypeError"]
         }
         let at = args["at"] as? Double, duration = args["duration"] as? Double, snooze = args["snooze"] as? Double
+        let apple = args["apple"] as? [String: Any] ?? [:], open = apple["open"] as? String
+        // The open button and Snooze or Repeat are each the alert's one secondary button.
         guard (at == nil) != (duration == nil), at.map({ $0 > nowMs() }) ?? true,
-              duration.map({ $0 >= 1000 }) ?? true, snooze.map({ $0 >= 1000 }) ?? true else {
+              duration.map({ $0 >= 1000 }) ?? true, snooze.map({ $0 >= 1000 }) ?? true, open == nil || snooze == nil else {
             return ["error": "TypeError"]
         }
         let manager = AlarmManager.shared
@@ -221,39 +288,51 @@ public final class AlarmsModule: ExactPackage {
             context.log("alarms: \(tag) not scheduled, authorization \(manager.authorizationState)")
             return ["error": "NotAllowedError"]
         }
-        let apple = args["apple"] as? [String: Any] ?? [:]
         let tint = (apple["tintColor"] as? String).flatMap(Self.color) ?? Color.accentColor
         let text = { (s: String) in LocalizedStringResource(String.LocalizationValue(s)) }
-        // The second button only with `snooze`: Snooze for an alarm at a time, Repeat for a countdown (D3).
-        let second = snooze.map { _ in
-            AlarmButton(text: text(duration == nil ? "Snooze" : "Repeat"), textColor: tint,
-                        systemImageName: duration == nil ? "zzz" : "repeat")
-        }
+        let id = UUID()
+        // The buttons' intents (pinkoo C20): every alarm's stop, and the open button's with `apple.open`.
+        let stopIntent = Self.intent(["alarm": id.uuidString, "tag": tag])
+        let openIntent = open.flatMap { Self.intent(["alarm": id.uuidString, "tag": tag, "url": $0]) }
+        if open != nil, openIntent == nil { context.log("alarms: \(tag) has no open button: the app's intents module has none (an --extensions build without intents)") }
+        if stopIntent == nil { context.log("alarms: \(tag)'s stop is not recorded: the app's intents module has no stop intent") }
+        // The second button: open with `apple.open`; else only with `snooze`, Snooze for an alarm at a time, Repeat for a
+        // countdown (D3).
+        let second: AlarmButton? = openIntent != nil
+            ? AlarmButton(text: text(apple["openLabel"] as? String ?? "Open"), textColor: tint, systemImageName: "arrow.up.forward.app")
+            : snooze.map { _ in
+                AlarmButton(text: text(duration == nil ? "Snooze" : "Repeat"), textColor: tint,
+                            systemImageName: duration == nil ? "zzz" : "repeat")
+            }
+        let behavior: AlarmPresentation.Alert.SecondaryButtonBehavior? = second.map { _ in openIntent != nil ? .custom : .countdown }
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
-            alert = .init(title: text(title), secondaryButton: second, secondaryButtonBehavior: second.map { _ in .countdown })
+            alert = .init(title: text(title), secondaryButton: second, secondaryButtonBehavior: behavior)
         } else {
             // Before 26.1 the alert takes a Stop button, which 26.1 makes the system's (D3).
             alert = .init(title: text(title), stopButton: AlarmButton(text: text("Stop"), textColor: .white, systemImageName: "stop.circle"),
-                          secondaryButton: second, secondaryButtonBehavior: second.map { _ in .countdown })
+                          secondaryButton: second, secondaryButtonBehavior: behavior)
         }
         let presentation = AlarmPresentation(
             alert: alert,
             countdown: .init(title: text(title)),
             paused: .init(title: text(title), resumeButton: AlarmButton(text: text("Resume"), textColor: tint, systemImageName: "play.fill")))
         let attributes = AlarmAttributes<ExactAlarmMetadata>(presentation: presentation, metadata: ExactAlarmMetadata(), tintColor: tint)
+        // A sound the app bundles, by its file name (`host.ios.sounds`); AlarmKit's own without one.
+        let sound: AlertConfiguration.AlertSound = (apple["sound"] as? String).map { .named(($0 as NSString).lastPathComponent) } ?? .default
         var configuration: AlarmManager.AlarmConfiguration<ExactAlarmMetadata>
         if let duration {
-            configuration = .init(countdownDuration: .init(preAlert: duration / 1000, postAlert: snooze.map { $0 / 1000 }), attributes: attributes)
+            configuration = .init(countdownDuration: .init(preAlert: duration / 1000, postAlert: snooze.map { $0 / 1000 }), attributes: attributes,
+                                  stopIntent: stopIntent, secondaryIntent: openIntent, sound: sound)
         } else {
             configuration = .init(countdownDuration: snooze.map { .init(preAlert: nil, postAlert: $0 / 1000) },
-                                  schedule: .fixed(Date(timeIntervalSince1970: (at ?? 0) / 1000)), attributes: attributes)
+                                  schedule: .fixed(Date(timeIntervalSince1970: (at ?? 0) / 1000)), attributes: attributes,
+                                  stopIntent: stopIntent, secondaryIntent: openIntent, sound: sound)
         }
         if let hatch = Self.hatch as? (inout AlarmManager.AlarmConfiguration<ExactAlarmMetadata>) -> Void {
             hatch(&configuration)
             context.log("alarms: \(tag)'s configuration changed by the app's hatch")
         }
-        let id = UUID()
         do {
             _ = try await manager.schedule(id: id, configuration: configuration)
         } catch let error as AlarmManager.AlarmError where error == .maximumLimitReached {
@@ -299,7 +378,7 @@ public final class AlarmsModule: ExactPackage {
     @available(iOS 26.0, *)
     private func pause(_ tag: String, resume: Bool, origin: String) -> [String: Any] {
         // A resume commits the device again: the person's alone, as a schedule is (D7).
-        if resume && origin != "app" { return ["error": "NotAllowedError"] }
+        if resume && !Self.persons(origin) { return ["error": "NotAllowedError"] }
         guard let (id, alarm) = alarm(tag), let alarm, alarm.state == (resume ? .paused : .countdown) else {
             return ["error": "InvalidStateError"]
         }

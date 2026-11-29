@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { intentsMetadata as metadataPass, intentsSource, buildIntents, nativeIntentModule } from './intents.mjs';
+import { intentsMetadata as metadataPass, intentsSource, alarmIntentsSource, buildIntents, nativeIntentModule } from './intents.mjs';
 import { intentsMetadata } from './intents-metadata.mjs';
 
 // Input connections and type-specific metadata are sets and keyed pairs;
@@ -96,6 +96,60 @@ test.skipIf(process.platform === 'linux')('the metadata pass runs the processor 
       .toThrow('unable to find utility');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// pinkoo C20: an alarm's stop and open buttons, which AlarmKit runs in the app's process.
+test('an alarm\'s buttons are intents of iOS alone, reaching the package by its module and importing no AlarmKit', () => {
+  expect(intentsSource([], {}, [])).not.toContain('ExactAlarmIntents');
+  const swift = intentsSource([], {}, [], 'ExactPkg_alarms');
+  expect(swift).toContain('@objc(ExactAlarmIntents) final class ExactAlarmIntents');
+  expect(swift).toContain('["libExactPkg_alarms.dylib", "ExactPkg_alarms.framework/ExactPkg_alarms"]');
+  expect(swift).toContain('dlsym(library, "exact_alarms_press")');
+  expect(swift).not.toMatch(/import (AlarmKit|ActivityKit|SwiftUI)/);
+  expect(() => alarmIntentsSource('Exact"; x')).toThrow('not a Swift module name');
+  // The Mac has no AlarmKit: nothing else asks for an intents module there, so none is built.
+  expect(buildIntents({ app: { manifest: {} }, compat: {}, platform: 'macos', alarm: 'ExactPkg_alarms' })).toBeNull();
+});
+
+test.skipIf(process.platform !== 'darwin')('an alarm\'s intents compile at the floor with their metadata, and link no capability framework', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-alarm-intents-'));
+  const run = (command, args) => {
+    const r = spawnSync(command, args, { encoding: 'utf8', timeout: 90000, env: { ...process.env, TMPDIR: dir } });
+    if (r.status !== 0) throw new Error(`${command}: ${r.error?.message ?? ''}\n${r.stdout}\n${r.stderr}`);
+    return r.stdout.trim();
+  };
+  try {
+    const file = resolve(dir, 'ExactIntents.swift'), object = resolve(dir, 'ExactIntents.o'), values = resolve(dir, 'ExactIntents.swiftconstvalues');
+    writeFileSync(file, intentsSource([], {}, [], 'ExactPkg_alarms'));
+    writeFileSync(resolve(dir, 'protocols.json'), JSON.stringify(['AppIntent']));
+    const sdk = run('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path']);
+    const swiftc = run('xcrun', ['--find', 'swiftc']), toolchain = resolve(dirname(swiftc), '../..');
+    // The products' link target, as the build compiles this module (build.mjs `intentOptions`).
+    const triple = 'arm64-apple-ios17.0-simulator';
+    run(swiftc, ['-parse-as-library', '-wmo', '-O', '-swift-version', '5', '-module-name', 'ExactIntents', '-target', triple, '-sdk', sdk,
+      '-emit-const-values-path', values, '-Xfrontend', '-const-gather-protocols-file', '-Xfrontend', resolve(dir, 'protocols.json'), '-c', file, '-o', object]);
+    // An import of AlarmKit would bring ActivityKit and SwiftUI to the executable, which link.mjs refuses.
+    const linked = run('otool', ['-l', object]);
+    expect(linked).toContain('string #2 AppIntents\n');
+    for (const framework of ['AlarmKit', 'ActivityKit', 'SwiftUI']) expect(linked).not.toContain(`string #2 ${framework}\n`);
+    writeFileSync(resolve(dir, 'sources.txt'), file + '\n'); writeFileSync(resolve(dir, 'values.txt'), values + '\n'); writeFileSync(resolve(dir, 'none.txt'), '');
+    run(resolve(toolchain, 'usr/bin/appintentsmetadataprocessor'), ['--toolchain-dir', toolchain, '--module-name', 'ExactIntents', '--sdk-root', sdk,
+      '--xcode-version', /Build version (\S+)/.exec(run('xcodebuild', ['-version']))[1], '--platform-family', 'iOS', '--deployment-target', '17.0',
+      '--target-triple', triple, '--output', dir, '--binary-file', object, '--source-file-list', resolve(dir, 'sources.txt'),
+      '--swift-const-vals-list', resolve(dir, 'values.txt'), '--metadata-file-list', resolve(dir, 'none.txt'), '--static-metadata-file-list', resolve(dir, 'none.txt'),
+      '--compile-time-extraction', '--deployment-aware-processing', '--no-app-shortcuts-localization']);
+    const { actions } = JSON.parse(readFileSync(resolve(dir, 'Metadata.appintents/extract.actionsdata'), 'utf8'));
+    const { ExactAlarmStop: stop, ExactAlarmOpen: open } = actions;
+    expect(stop.parameters.map(p => p.name)).toEqual(['alarm', 'tag']);
+    expect(open.parameters.map(p => p.name)).toEqual(['alarm', 'tag', 'url']);
+    // The open button brings the app forward; the stop runs where it is, on a locked phone too.
+    expect([open.openAppWhenRun, stop.openAppWhenRun]).toEqual([true, false]);
+    expect(stop.isAuthPolExplicit).toBe(true);
+    for (const action of [stop, open]) {
+      expect(action.isDiscoverable).toBe(false);
+      expect(action.availabilityAnnotations.LNPlatformNameIOS.introducedVersion).toBe('26.0');
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
 
 test('file faces refuse types that Apple does not declare', () => {
   for (const mime of ['text/markdown', 'audio/ogg']) {

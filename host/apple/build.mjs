@@ -1011,8 +1011,8 @@ async function main(args, lockHeld = false) {
   const clipBin = simulatorClip ? resolve(mkdtempSync(resolve(binDir, '.clip-')), simulatorClip.executable) : null;
   // Its object is linked into the products, so it compiles for their link target: the floor when the app's own minimum is
   // written after the link (`recordedMinimum`), or `ld` refuses an object newer than the link. Its generated code needs
-  // only iOS 17 (intents.mjs `floor`); the metadata still reads the app's minimum.
-  const intentOptions = { app, compat: bakedCompat, directory: resolve(linkRoot, 'intents'), sdkName, sdk, triple: moduleTripleFor(app, ios, device, tv, recordedMinimum ? compiled : targets), platform: ios ? 'ios' : 'macos', deployment: ios ? targets.ios : targets.macos, swiftc, runApple }, nativeIntents = [];
+  // only iOS 17 (intents.mjs `floor`); the metadata still reads the app's minimum. An alarm's buttons are intents too (pinkoo C20).
+  const intentOptions = { app, compat: bakedCompat, directory: resolve(linkRoot, 'intents'), sdkName, sdk, triple: moduleTripleFor(app, ios, device, tv, recordedMinimum ? compiled : targets), platform: ios ? 'ios' : 'macos', deployment: ios ? targets.ios : targets.macos, swiftc, runApple, alarm: ios && !tv && packaged.has('alarms') ? alarmActivity(packages) : null }, nativeIntents = [];
   let intents = embedOnly || tv || !packaged.has('intents') ? null : buildIntents(intentOptions);
   // The shared scratch links one app at a time: another app's build of this
   // destination waits here (seconds once ExactKit is compiled), and the
