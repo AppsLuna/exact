@@ -68,6 +68,7 @@ public final class NotificationsModule: NSObject, ExactPackage {
                     let center = UNUserNotificationCenter.current()
                     center.removePendingNotificationRequests(withIdentifiers: [tag])
                     center.removeDeliveredNotifications(withIdentifiers: [tag])
+                    listsChanged()
                 }
                 reply([:])
             case "setAppBadge":
@@ -81,6 +82,19 @@ public final class NotificationsModule: NSObject, ExactPackage {
             case "requestNotificationPermission":
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [self] _, _ in
                     status { status in DispatchQueue.main.async { self.announce(status); reply(status) } }
+                }
+            // pinkoo (C16): what the system holds for the app, each a tagged post of this module.
+            case "pendingNotifications":
+                watch()
+                UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+                    let listed = requests.compactMap(Self.listed)
+                    DispatchQueue.main.async { reply(["exact:answer": listed]) }
+                }
+            case "deliveredNotifications":
+                watch()
+                UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+                    let listed = notifications.map(\.request).compactMap(Self.listed)
+                    DispatchQueue.main.async { reply(["exact:answer": listed]) }
                 }
             default: reply(["error": "NotSupportedError"])
             }
@@ -104,12 +118,17 @@ public final class NotificationsModule: NSObject, ExactPackage {
         let event: [String: Any] = ["tag": tag, "data": args["data"] ?? NSNull(), "title": title, "body": args["body"] ?? NSNull()]
         // A chosen action writes its name and reply into the event, argument 1 (stage 2).
         content.userInfo = context.activation("notificationclick", [tag, event], navigate: args["navigate"] as? String, chosen: 1)
+        let at = (args["showTrigger"] as? NSNumber)?.doubleValue
+        // pinkoo (C16): what the lists answer of this post, beside the host's entry (a plist: absent, never null).
+        var listed: [String: Any] = ["tag": tag]
+        if let data = args["data"] as? String { listed["data"] = data }
+        if let at { listed["at"] = at }
+        content.userInfo[Self.listedKey] = listed
         // The category the host registered from this literal list: its actions' names, joined by commas.
         if let actions = args["actions"] as? [[String: Any]], !actions.isEmpty {
             content.categoryIdentifier = actions.compactMap { $0["action"] as? String }.joined(separator: ",")
         }
         if let words = args["apple"] as? [String: Any] { apply(words, to: content) }
-        let at = (args["showTrigger"] as? NSNumber)?.doubleValue
         let center = UNUserNotificationCenter.current()
         let post = { [self] (granted: Bool) in
             status { status in DispatchQueue.main.async { self.announce(status) } }
@@ -121,7 +140,7 @@ public final class NotificationsModule: NSObject, ExactPackage {
             let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
             center.add(request) { [self] error in
                 DispatchQueue.main.async { [self] in
-                    if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled") }
+                    if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled"); listsChanged() }
                     reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:])
                 }
             }
@@ -134,6 +153,27 @@ public final class NotificationsModule: NSObject, ExactPackage {
             default: post(true)
             }
         }
+    }
+
+    /// pinkoo (C16): the `userInfo` key a post keeps its tag, data and `showTrigger` under. A pending time-interval
+    /// request's `nextTriggerDate()` counts from the read, not from the post, so the instant is kept as given.
+    static let listedKey = "exact.notifications.listed"
+
+    /// A request as `pendingNotifications` and `deliveredNotifications` answer it: nil for a push, an untagged post
+    /// (no tag to close it by) and a post without the key (another poster's, or one an older build made).
+    static func listed(_ request: UNNotificationRequest) -> [String: Any]? {
+        guard !(request.trigger is UNPushNotificationTrigger),
+              let own = request.content.userInfo[listedKey] as? [String: Any],
+              let tag = own["tag"] as? String, !tag.isEmpty else { return nil }
+        let content = request.content
+        return ["tag": tag, "data": own["data"] ?? NSNull(), "title": content.title,
+                "body": content.body.isEmpty ? NSNull() : content.body, "showTrigger": own["at"] ?? NSNull()]
+    }
+
+    /// The lists' readers are asked again: after a post, a close, and a return to the front.
+    private func listsChanged() {
+        context.changed("notifications.pendingNotifications")
+        context.changed("notifications.deliveredNotifications")
     }
 
     /// The platform's words (D3), each where the content has it.
@@ -222,6 +262,7 @@ public final class NotificationsModule: NSObject, ExactPackage {
         #endif
         watching = NotificationCenter.default.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
             self?.status { status in DispatchQueue.main.async { self?.announce(status) } }
+            self?.listsChanged()
         }
         status { [weak self] status in DispatchQueue.main.async { self?.said = status["state"] as? String } }
     }

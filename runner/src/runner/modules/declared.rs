@@ -827,6 +827,10 @@ impl<D: DataSource> Runner<D> {
                     }
                     (true, true)
                 });
+                // pinkoo (C16): a source that lists delivered entries reads again.
+                if listed {
+                    self.announce_listed(&show.state);
+                }
                 if listed && !self.page.hidden {
                     self.emit_list_show(&show.extension, &show.event, show.args);
                 }

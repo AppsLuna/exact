@@ -17,7 +17,12 @@
 const STATES = { default: 'prompt', granted: 'granted', denied: 'denied' };
 
 export function implementation({ changed, activation, emit, foreground, log = () => {} }) {
-  const shown = new Map(), waiting = new Map();
+  // pinkoo (C16): `posts` keeps each tagged post's options for the lists, while it waits or shows.
+  const shown = new Map(), waiting = new Map(), posts = new Map();
+  const listed = tags => [...tags].filter(tag => posts.has(tag)).map(tag => {
+    const { title, body = null, data = null, showTrigger = null } = posts.get(tag);
+    return { tag, data, title, body, showTrigger };
+  });
   const has = typeof Notification === 'function';
   const status = () => ({
     available: has,
@@ -34,6 +39,7 @@ export function implementation({ changed, activation, emit, foreground, log = ()
     if (!tag) return;
     clearTimeout(waiting.get(tag)); waiting.delete(tag);
     shown.get(tag)?.close(); shown.delete(tag);
+    posts.delete(tag);
   };
   const post = ({ title, body = null, tag = null, silent = null, data = null, navigate = null }) => {
     let n;
@@ -43,7 +49,7 @@ export function implementation({ changed, activation, emit, foreground, log = ()
     n.addEventListener('show', e => { if (e.isTrusted && foreground()) emit('notificationshow', args); });
     activation(n, 'click', 'notificationclick', args, { navigate });
     n.addEventListener('click', e => { if (e.isTrusted) { e.preventDefault(); n.close(); } });
-    if (tag) { shown.set(tag, n); n.onclose = () => { if (shown.get(tag) === n) shown.delete(tag); }; }
+    if (tag) { shown.set(tag, n); n.onclose = () => { if (shown.get(tag) === n) { shown.delete(tag); posts.delete(tag); } }; }
     log('showNotification: shown');
     return null;
   };
@@ -60,6 +66,7 @@ export function implementation({ changed, activation, emit, foreground, log = ()
       again();
       if (permission !== 'granted') return { error: 'NotAllowedError' };
       close(options.tag);
+      if (options.tag) posts.set(options.tag, options);
       const at = options.showTrigger;
       if (at == null || at <= Date.now()) return post(options);
       // Re-armed past setTimeout's 2^31 ms ceiling.
@@ -74,6 +81,9 @@ export function implementation({ changed, activation, emit, foreground, log = ()
       return null;
     },
     async closeNotification({ tag }) { close(tag); return null; },
+    // pinkoo (C16): the tagged posts waiting on this page's timers, and those still shown.
+    async pendingNotifications() { return listed(waiting.keys()); },
+    async deliveredNotifications() { return listed(shown.keys()); },
     // The Badging API (D1): best effort; a browser that lacks it refuses.
     async setAppBadge({ contents = null }) {
       if (!('setAppBadge' in navigator)) return { error: 'NotSupportedError' };

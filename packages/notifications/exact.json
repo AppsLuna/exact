@@ -27,6 +27,13 @@
       "action": "option<string>",
       "reply": "option<string>"
     },
+    "ListedNotification": {
+      "tag": "string",
+      "data": "option<string>",
+      "title": "string",
+      "body": "option<string>",
+      "showTrigger": "option<number>"
+    },
     "NotificationAction": {
       "action": "string",
       "title": "string",
@@ -118,6 +125,46 @@
           "terminal"
         ],
         "unlist": "tag"
+      }
+    },
+    {
+      "source": "pendingNotifications",
+      "live": true,
+      "answers": "ListedNotification[]",
+      "substitute": {
+        "unsupported": [
+          "linux",
+          "tvos",
+          "android",
+          "windows",
+          "terminal"
+        ],
+        "listed": {
+          "state": "notifications",
+          "delivered": false,
+          "keyed": "tag",
+          "fields": ["tag", "data", "title", "body", "showTrigger"]
+        }
+      }
+    },
+    {
+      "source": "deliveredNotifications",
+      "live": true,
+      "answers": "ListedNotification[]",
+      "substitute": {
+        "unsupported": [
+          "linux",
+          "tvos",
+          "android",
+          "windows",
+          "terminal"
+        ],
+        "listed": {
+          "state": "notifications",
+          "delivered": true,
+          "keyed": "tag",
+          "fields": ["tag", "data", "title", "body", "showTrigger"]
+        }
       }
     },
     {

@@ -113,6 +113,11 @@ private extension NotificationsModule {
                 check(request.content.userInfo["event"] as? String == "notificationclick"
                       && request.content.userInfo["navigate"] as? String == "/thread", "\(name): preserve activation")
                 check((request.trigger != nil) == scheduled, "\(name): preserve the schedule")
+                // pinkoo (C16): the lists read the post's tag, data and instant back.
+                let listed = NotificationsModule.listed(request)
+                check(listed?["tag"] as? String == "thread" && listed?["data"] as? String == "payload"
+                      && listed?["title"] as? String == "Finished" && listed?["body"] as? String == "Ready"
+                      && (listed?["showTrigger"] is NSNull) == !scheduled, "\(name): listed as posted, got \(listed ?? [:])")
                 check(answer != nil, "\(name): the post has a completion handler")
                 background { answer?(postError) }
                 let expectedLog = scheduled ? "showNotification: scheduled" : "showNotification: shown"
@@ -184,9 +189,36 @@ private extension NotificationsModule {
     }
 }
 
+// pinkoo (C16): what the lists answer of a request.
+private extension NotificationsModule {
+    static func testListed() -> Int {
+        var failures = 0
+        func check(_ ok: Bool, _ message: String) {
+            if !ok { failures += 1; print("FAIL: \(message)") }
+        }
+        func request(_ identifier: String, _ listed: [String: Any]?, body: String = "", trigger: UNNotificationTrigger? = nil) -> UNNotificationRequest {
+            let content = UNMutableNotificationContent()
+            content.title = "Hora"
+            content.body = body
+            if let listed { content.userInfo = ["exact": ["event": "notificationclick"], listedKey: listed] }
+            return UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+        }
+        let later = UNTimeIntervalNotificationTrigger(timeInterval: 600, repeats: false)
+        let full = listed(request("dose:1", ["tag": "dose:1", "data": "{}", "at": 1_800_000_000_000.0], body: "Pílula", trigger: later))
+        check(full?["tag"] as? String == "dose:1" && full?["data"] as? String == "{}" && full?["title"] as? String == "Hora"
+              && full?["body"] as? String == "Pílula" && (full?["showTrigger"] as? Double) == 1_800_000_000_000, "a scheduled post, got \(full ?? [:])")
+        let bare = listed(request("dose:2", ["tag": "dose:2"]))
+        check(bare?["data"] is NSNull && bare?["body"] is NSNull && bare?["showTrigger"] is NSNull, "absent fields are null, got \(bare ?? [:])")
+        check(listed(request(UUID().uuidString, ["tag": ""])) == nil, "an untagged post is not listed")
+        check(listed(request("other", nil)) == nil, "a post without the key is not listed")
+        print("\(failures == 0 ? "PASS" : "FAIL") listed")
+        return failures
+    }
+}
+
 @main private struct AuthorizationTests {
     static func main() {
-        let failures = NotificationsModule.testAuthorization() + NotificationsModule.testWords()
+        let failures = NotificationsModule.testAuthorization() + NotificationsModule.testWords() + NotificationsModule.testListed()
         print("notification authorization: \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }

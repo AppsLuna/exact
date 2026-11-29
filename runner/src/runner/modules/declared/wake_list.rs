@@ -24,7 +24,10 @@
 //!   expiry before delivery is no attempt.
 //! - **`"listed": {"state", "kind", "fields"}`** on a source answers the
 //!   entries of that kind, those fields each, and its readers are asked
-//!   again whenever the list changes.
+//!   again whenever the list changes. pinkoo (C16): `"delivered"` keeps the
+//!   entries the agent clock has (true) or has not (false) delivered, and
+//!   `"keyed": field` those whose field is a nonempty string, as a
+//!   notification's tag must be to close it by.
 
 use super::super::super::{DataSource, Runner};
 use super::super::{Json, ModulesRow};
@@ -351,6 +354,8 @@ impl<D: DataSource> Runner<D> {
         let state = listed.get("state")?.as_str()?;
         let extension = self.plan.str(row.extension);
         let kind = listed.get("kind");
+        let delivered = listed.get("delivered").and_then(Json::as_bool);
+        let keyed = listed.get("keyed").and_then(Json::as_str);
         let fields: Vec<&str> = (listed
             .get("fields")
             .and_then(Json::as_array)
@@ -360,6 +365,15 @@ impl<D: DataSource> Runner<D> {
         .collect();
         let entries = (self.entries(extension, state).iter())
             .filter(|e| kind.is_none() || e.fields.get("kind") == kind)
+            .filter(|e| delivered.is_none_or(|want| self.delivered(e) == want))
+            .filter(|e| {
+                keyed.is_none_or(|k| {
+                    e.fields
+                        .get(k)
+                        .and_then(Json::as_str)
+                        .is_some_and(|v| !v.is_empty())
+                })
+            })
             .map(|e| {
                 let mut all = e.fields.clone();
                 self.wake_fields(e, &mut all);
