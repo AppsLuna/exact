@@ -8,6 +8,9 @@ private final class Settings: UNNotificationSettings {
     override var alertSetting: UNNotificationSetting { .enabled }
     override var soundSetting: UNNotificationSetting { .enabled }
     override var badgeSetting: UNNotificationSetting { .enabled }
+    override var timeSensitiveSetting: UNNotificationSetting { .enabled }
+    override var scheduledDeliverySetting: UNNotificationSetting { .disabled }
+    override var showPreviewsSetting: UNShowPreviewsSetting { .whenAuthenticated }
 }
 
 private final class Center: UNUserNotificationCenter {
@@ -138,6 +141,18 @@ private extension NotificationsModule {
         let error = NSError(domain: "notifications-test", code: 1, userInfo: [NSLocalizedDescriptionKey: "posting failed"])
         run("permission request failed", .notDetermined, previous: "prompt", grant: false, permissionError: error)
         run("posting failed under provisional", .provisional, previous: "denied", postError: error)
+        // pinkoo (C15): the status carries the time-sensitive, summary and previews settings.
+        Center.reads = []
+        var said: [String: Any]?
+        let reader = NotificationsModule(context: ExactPackageContext(agent: false, session: "status", changed: { _ in }, log: { _ in },
+                                                                      now: { 0 }, activation: { _, _, _ in [:] }))
+        reader.status { said = $0 }
+        read(.authorized)
+        let apple = said?["apple"] as? [String: Any]
+        check(apple?["timeSensitiveSetting"] as? String == "enabled" && apple?["scheduledDeliverySetting"] as? String == "disabled"
+              && apple?["showPreviewsSetting"] as? String == "whenAuthenticated" && apple?["alertSetting"] as? String == "enabled",
+              "status: the time-sensitive, summary and previews settings, got \(apple ?? [:])")
+        print("\(apple?["showPreviewsSetting"] as? String == "whenAuthenticated" ? "PASS" : "FAIL") status settings")
         return failures
     }
 }

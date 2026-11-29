@@ -11,7 +11,10 @@
       "authorizationStatus": "enum<notDetermined|denied|authorized|provisional|ephemeral>",
       "alertSetting": "enum<notSupported|disabled|enabled>",
       "soundSetting": "enum<notSupported|disabled|enabled>",
-      "badgeSetting": "enum<notSupported|disabled|enabled>"
+      "badgeSetting": "enum<notSupported|disabled|enabled>",
+      "timeSensitiveSetting": "enum<notSupported|disabled|enabled>",
+      "scheduledDeliverySetting": "enum<notSupported|disabled|enabled>",
+      "showPreviewsSetting": "enum<always|whenAuthenticated|never>"
     }
   },
   "options": {

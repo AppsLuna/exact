@@ -344,6 +344,21 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // pinkoo (C15): Time Sensitive Notifications, which a local post's
+    // `apple.interruptionLevel="timeSensitive"` needs on iOS: without the
+    // capability iOS delivers it as active, so it neither breaks through a
+    // Focus nor skips the Scheduled Summary. Nothing asks (the person turns it
+    // off in Settings, `timeSensitiveSetting`), so no purpose; any team adds
+    // the capability to its App ID without Apple's review. iOS alone here.
+    Device {
+        name: "time-sensitive-notifications",
+        sandbox: Some(sandbox::NONE),
+        purpose: false,
+        needs: Some("notifications"),
+        ios_entitlements: &["com.apple.developer.usernotifications.time-sensitive"],
+        tvos: false,
+        ..ROW
+    },
     // Deviation: the web has no name; its speech API is gated by `microphone`.
     Device {
         name: "speech-recognition",
@@ -1368,6 +1383,33 @@ mod tests {
             assert!(g.device.ios.is_empty() && g.device.web.is_none() && !g.device.tvos);
         }
         let named = device_grants("device.overlay purpose.bubble").unwrap_err();
+        assert!(named[0].contains("names no purpose"), "{named:?}");
+    }
+
+    /// pinkoo (C15): the time-sensitive line signs its iOS entitlement beside
+    /// the notifications line, names no purpose, and asks nothing elsewhere.
+    #[test]
+    fn time_sensitive_notifications_sign_their_ios_entitlement() {
+        let ok = device_grants(
+            "device.notifications purpose.notifications\ndevice.time-sensitive-notifications",
+        )
+        .unwrap();
+        let row = ok
+            .iter()
+            .find(|g| g.device.name == "time-sensitive-notifications")
+            .unwrap();
+        assert!(row.purpose.is_empty());
+        assert_eq!(
+            row.device.ios_entitlements,
+            ["com.apple.developer.usernotifications.time-sensitive"]
+        );
+        assert!(row.device.ios.is_empty() && row.device.android.is_empty());
+        assert!(row.device.macos_profile.is_empty() && !row.device.tvos);
+        let alone = device_grants("device.time-sensitive-notifications").unwrap_err();
+        assert!(alone[0].contains("(grant-needs)"), "{alone:?}");
+        let named =
+            device_grants("device.notifications n\ndevice.time-sensitive-notifications purpose.x")
+                .unwrap_err();
         assert!(named[0].contains("names no purpose"), "{named:?}");
     }
 

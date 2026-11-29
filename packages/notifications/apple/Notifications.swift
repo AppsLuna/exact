@@ -186,9 +186,19 @@ public final class NotificationsModule: NSObject, ExactPackage {
             let word = { (s: UNNotificationSetting) -> String in
                 switch s { case .enabled: "enabled"; case .disabled: "disabled"; default: "notSupported" }
             }
+            // pinkoo (C15): whether a time-sensitive post breaks through, whether the Scheduled Summary holds
+            // the app's posts, and when a locked device shows a post's text.
+            let previews = switch settings.showPreviewsSetting {
+            case .never: "never"
+            case .whenAuthenticated: "whenAuthenticated"
+            default: "always"
+            }
             answer(["available": true, "state": state, "badge": true,
                     "apple": ["authorizationStatus": authorization, "alertSetting": word(settings.alertSetting),
-                              "soundSetting": word(settings.soundSetting), "badgeSetting": word(settings.badgeSetting)]])
+                              "soundSetting": word(settings.soundSetting), "badgeSetting": word(settings.badgeSetting),
+                              "timeSensitiveSetting": word(settings.timeSensitiveSetting),
+                              "scheduledDeliverySetting": word(settings.scheduledDeliverySetting),
+                              "showPreviewsSetting": previews]])
         }
     }
 
