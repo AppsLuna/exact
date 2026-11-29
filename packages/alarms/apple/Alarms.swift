@@ -313,10 +313,14 @@ public final class AlarmsModule: ExactPackage {
             alert = .init(title: text(title), stopButton: AlarmButton(text: text("Stop"), textColor: .white, systemImageName: "stop.circle"),
                           secondaryButton: second, secondaryButtonBehavior: behavior)
         }
-        let presentation = AlarmPresentation(
-            alert: alert,
-            countdown: .init(title: text(title)),
-            paused: .init(title: text(title), resumeButton: AlarmButton(text: text("Resume"), textColor: tint, systemImageName: "play.fill")))
+        // A countdown's presentation only for an alarm that counts down (a timer, or a snooze): AlarmKit refuses an alarm at
+        // a time with one and no countdown duration ("invalidInput", iOS 27; pinkoo C20).
+        let presentation = duration != nil || snooze != nil
+            ? AlarmPresentation(
+                alert: alert,
+                countdown: .init(title: text(title)),
+                paused: .init(title: text(title), resumeButton: AlarmButton(text: text("Resume"), textColor: tint, systemImageName: "play.fill")))
+            : AlarmPresentation(alert: alert)
         let attributes = AlarmAttributes<ExactAlarmMetadata>(presentation: presentation, metadata: ExactAlarmMetadata(), tintColor: tint)
         // A sound the app bundles, by its file name (`host.ios.sounds`); AlarmKit's own without one.
         let sound: AlertConfiguration.AlertSound = (apple["sound"] as? String).map { .named(($0 as NSString).lastPathComponent) } ?? .default
