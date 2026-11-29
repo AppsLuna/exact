@@ -5,10 +5,11 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
+import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, copyIosSounds, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
 import { pngPixels } from './image.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 import { alternateIcons } from '../../scripts/app-icons.mjs';
+import { validate } from '../../scripts/app.mjs';
 import { resolveVariant } from '../../scripts/variants.mjs';
 import { useXcode } from './devices.mjs';
 
@@ -269,5 +270,38 @@ test("the portable compiler's fallback for a project is the icons' own square PN
     assert.equal(composerFallback(paper.manifest, dir), resolve(dir, 'assets/paper.png'));
     assert.equal(composerFallback({ icons: [{ src: 'assets/glyph.png', purpose: 'monochrome' }] }, dir), null);
     assert.throws(() => composerFallback({ icons: [{ src: 'assets/small.png' }] }, dir), /256×256 px, and the older-iOS fallback needs at least 512 px/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// pinkoo (C14): a notification's named sound is found at the bundle's root.
+test('host.ios.sounds are copied to the bundle root by their file names, and the schema holds them to sound files', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ios-sounds-'));
+  try {
+    mkdirSync(resolve(dir, 'assets/sounds'), { recursive: true });
+    writeFileSync(resolve(dir, 'assets/sounds/chime.caf'), 'caff');
+    writeFileSync(resolve(dir, 'assets/knock-2.WAV'), 'RIFF');
+    const bundle = resolve(dir, 'Pinkoo.app');
+    mkdirSync(bundle);
+    writeFileSync(resolve(bundle, 'Info.plist'), '<plist/>');
+    const manifest = { host: { ios: { sounds: ['assets/sounds/chime.caf', 'assets/knock-2.WAV'] } } };
+    assert.deepEqual(copyIosSounds(manifest, dir, bundle), ['chime.caf', 'knock-2.WAV']);
+    assert.deepEqual(readdirSync(bundle).sort(), ['Info.plist', 'chime.caf', 'knock-2.WAV']);
+    assert.equal(readFileSync(resolve(bundle, 'chime.caf'), 'utf8'), 'caff');
+    // None declared, none written.
+    assert.deepEqual(copyIosSounds({ host: { ios: {} } }, dir, resolve(dir, 'none')), []);
+    // A missing file, two files with one name, and a name the bundle already holds are refused.
+    const empty = resolve(dir, 'Empty.app');
+    mkdirSync(empty);
+    assert.throws(() => copyIosSounds({ host: { ios: { sounds: ['assets/sounds/gone.caf'] } } }, dir, empty), /host.ios.sounds: assets\/sounds\/gone.caf is not a file in the app's directory/);
+    writeFileSync(resolve(dir, 'assets/chime.caf'), 'other');
+    assert.throws(() => copyIosSounds({ host: { ios: { sounds: ['assets/sounds/chime.caf', 'assets/CHIME.caf'] } } }, dir, empty), /assets\/sounds\/chime.caf and assets\/CHIME.caf are both the bundle's CHIME.caf/);
+    assert.throws(() => copyIosSounds(manifest, dir, bundle), /would replace the bundle's own chime.caf/);
+    assert.deepEqual(readdirSync(empty), []);
+    // The schema: sound files Apple plays, in the app's directory.
+    const schema = JSON.parse(readFileSync(resolve(import.meta.dir, '../../scripts/app.schema.json'), 'utf8'));
+    const problems = (list) => validate({ sounds: list }, schema.properties.host.properties.ios, 'host.ios', schema);
+    assert.deepEqual(problems(['assets/sounds/chime.caf', 'knock-2.wav', 'a/b/Bell.aiff', 'x.aif']), []);
+    for (const bad of ['/abs/chime.caf', '../chime.caf', 'assets/../chime.caf', './chime.caf', 'assets/chime.ogg', 'assets/chime.mp3', 'assets/sounds/', 'assets/.caf'])
+      assert.equal(problems([bad]).length, 1, bad);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

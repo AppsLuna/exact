@@ -813,6 +813,11 @@
               "description": "Primary Icon Composer .icon directory, relative to app.json and inside the app. Compiled with the app's catalogs; conflicts with an .appiconset in those catalogs are refused. Absent: use icons. The watch app takes it when its icon.json lists watchOS under supported-platforms.circles; tvOS never does."
             },
             "minimumOS": {"description": "The oldest iOS the app runs on, as \"17.0\"; never below 17.0.", "type": "string"},
+            "sounds": {
+              "description": "Sound files the iOS app carries at its bundle's root, where a local notification's `apple.sound` names one by its file name (`UNNotificationSound(named:)`): `[\"assets/sounds/chime.caf\"]`. An .aiff, .aif, .wav or .caf file in the app's directory (Linear PCM, MA4, µLaw or aLaw, under 30 s, as iOS plays them), one file per name. Changing the list requires a new native build.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.?/)([^/]+/)*[A-Za-z0-9][A-Za-z0-9_.-]*\\.(aiff|aif|wav|caf)$" }
+            },
             "launchImage": {
               "description": "A picture the launch screen centres on `background_color` (UILaunchScreen's UIImageName), drawn `width` points wide: the app's first frame drawn ahead of it, so the launch shows what the first frame shows (Expo's splash `image` and `imageWidth`). A PNG in the app's directory; the same picture in both appearances unless color_scheme_dark.src names another.",
               "type": "object",

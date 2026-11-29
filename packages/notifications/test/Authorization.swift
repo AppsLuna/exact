@@ -142,9 +142,36 @@ private extension NotificationsModule {
     }
 }
 
+// pinkoo (C14): the platform's words a post carries.
+private extension NotificationsModule {
+    static func testWords() -> Int {
+        var failures = 0
+        func check(_ ok: Bool, _ message: String) {
+            if !ok { failures += 1; print("FAIL: \(message)") }
+        }
+        let context = ExactPackageContext(agent: false, session: "words", changed: { _ in }, log: { _ in }, now: { 0 },
+                                          activation: { _, _, _ in [:] })
+        let module = NotificationsModule(context: context)
+        let chime = UNNotificationSound(named: UNNotificationSoundName("chime.caf"))
+        func sounded(_ words: [String: Any], silent: Bool = false) -> UNNotificationSound? {
+            let content = UNMutableNotificationContent()
+            content.sound = silent ? nil : .default
+            module.apply(words, to: content)
+            return content.sound
+        }
+        check(sounded(["sound": "chime.caf"]) == chime, "a named sound plays that file")
+        check(sounded(["sound": "assets/sounds/chime.caf"]) == chime, "an app path names its file")
+        check(sounded(["sound": "chime.caf"], silent: true) == nil, "silent still wins over a named sound")
+        check(sounded(["sound": ""]) == .default, "an empty name keeps the system's sound")
+        check(sounded([:]) == .default, "no name keeps the system's sound")
+        print("\(failures == 0 ? "PASS" : "FAIL") words")
+        return failures
+    }
+}
+
 @main private struct AuthorizationTests {
     static func main() {
-        let failures = NotificationsModule.testAuthorization()
+        let failures = NotificationsModule.testAuthorization() + NotificationsModule.testWords()
         print("notification authorization: \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }

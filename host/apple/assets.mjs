@@ -925,6 +925,23 @@ export function shareIosResources(manifest, from, to) {
     cpSync(root, resolve(to, IOS_RESOURCE_ROOT), { recursive: true });
 }
 
+/** pinkoo (C14): `host.ios.sounds` copied to the root of an iOS bundle, where `UNNotificationSound(named:)` finds a
+ *  local notification's `apple.sound` by its file name (iOS also searches the container's and an app group's
+ *  `Library/Sounds`, which a build cannot fill). Refuses a file that isn't there and two files with one name. The
+ *  names written. */
+export function copyIosSounds(manifest, dir, bundle) {
+  const names = new Map();
+  for (const file of manifest?.host?.ios?.sounds ?? []) {
+    const name = basename(file);
+    if (names.has(name.toLowerCase())) throw new Error(`host.ios.sounds: ${names.get(name.toLowerCase())} and ${file} are both the bundle's ${name}`);
+    if (!lstatSync(resolve(dir, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`host.ios.sounds: ${file} is not a file in the app's directory`);
+    if (existsSync(resolve(bundle, name))) throw new Error(`host.ios.sounds: ${file} would replace the bundle's own ${name}`);
+    names.set(name.toLowerCase(), file);
+  }
+  for (const file of names.values()) copyFileSync(resolve(dir, file), resolve(bundle, basename(file)));
+  return [...names.values()].map(file => basename(file));
+}
+
 /** The fallback PNGs actool writes beside Assets.car for the `CFBundleIconFiles` of the icon keys it returned
  *  (`AppIcon60x60@2x.png`, `AppIcon76x76@2x~ipad.png`, an alternate's), by name in `dir`: a bundle that takes
  *  those keys (the App Clip's) takes these files too, since iOS looks for them in the bundle that names them. */

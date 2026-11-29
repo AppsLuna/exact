@@ -20,7 +20,8 @@
       "threadIdentifier": "string",
       "interruptionLevel": "enum<passive|active|timeSensitive>",
       "relevanceScore": "number",
-      "targetContentIdentifier": "string"
+      "targetContentIdentifier": "string",
+      "sound": "string"
     }
   },
   "names": [],

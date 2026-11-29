@@ -138,6 +138,11 @@ public final class NotificationsModule: NSObject, ExactPackage {
 
     /// The platform's words (D3), each where the content has it.
     private func apply(_ words: [String: Any], to content: UNMutableNotificationContent) {
+        // pinkoo (C14): a sound `host.ios.sounds` ships to the bundle's root, by its file name (an app path's last
+        // component); `silent` still wins. A name the bundle lacks plays the system's sound, as iOS does.
+        if let sound = words["sound"] as? String, !sound.isEmpty, content.sound != nil {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName((sound as NSString).lastPathComponent))
+        }
         if let subtitle = words["subtitle"] as? String { content.subtitle = subtitle }
         if let thread = words["threadIdentifier"] as? String { content.threadIdentifier = thread }
         if let target = words["targetContentIdentifier"] as? String { content.targetContentIdentifier = target }
