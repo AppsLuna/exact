@@ -453,6 +453,22 @@ internal object Rules {
         return any
     }
 
+    /**
+     * The notification's "Tomei" with "Tomei pela notificação" on, for [groups] (the post's): every dose it names (open,
+     * under no promise) is taken at [now], resolved here as the app's `taken` resolves it, and logged `taken` for the app
+     * to record as a dose taken at that moment (the one resolution outside the app, `docs/architecture.md`). Returns
+     * their keys.
+     */
+    fun taken(plan: Plan, st: State, groups: Collection<Group>, now: Long, out: MutableList<Event>, zone: ZoneId = ZoneId.systemDefault()): List<String> {
+        val keys = ArrayList<String>()
+        for (g in groups) for (d in nagged(plan, st, g)) if (d.key !in keys) {
+            out += event(st, d.key, "taken", null, now, g.last)
+            keys += d.key
+        }
+        if (keys.isNotEmpty()) resolve(plan, st, keys, "taken", null, now, zone)
+        return keys
+    }
+
     /** The groups the reminder notification shows now: those whose step fired, under no promise, not dismissed. */
     fun shown(plan: Plan, st: State): List<Group> = st.groups.values
         .filter { (it.state == "pending" || it.state == "ringing") && it.lastFiredAt != null && !it.dismissed && !it.muted && nagged(plan, st, it).isNotEmpty() }

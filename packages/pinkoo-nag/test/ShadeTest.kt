@@ -67,6 +67,23 @@ internal class ShadeTest : SurfaceCase() {
         assertEquals(listOf(Shade.NAG, Shade.NAG_ALT, Shade.NAG, Shade.NAG_ALT), ids)
     }
 
+    /** "Tomei" opens the nag route to the pinky; with "Tomei pela notificação" on it is a broadcast, carrying the post's
+     * nag, that takes the doses it names and opens nothing. */
+    @Test fun tomeiOpensThePinkyOrWithTheSwitchOnTakesFromTheNotification() {
+        out().post(post(1))
+        val opens = nag()!!.notification.actions[0].actionIntent
+        assertTrue(shadowOf(opens).isActivityIntent)
+        nm.cancelAll(); Shade.forget()
+        AndroidOut(app, Plan.parse(planJson().put("takeFromNotification", true))).post(post(2))
+        val n = nag()!!.notification
+        assertEquals(listOf("Taken", "In a bit…", "Not now"), actions(n))
+        assertTrue(shadowOf(n.actions[0].actionIntent).isBroadcastIntent)
+        assertEquals(NagReceiver.TAKE, intentOf(n.actions[0].actionIntent).action)
+        assertEquals(2, intentOf(n.actions[0].actionIntent).getIntExtra("nag", 0))
+        assertTrue("the others stay as they were", shadowOf(n.actions[1].actionIntent).isActivityIntent)
+        assertEquals(NagReceiver.NOT_NOW, intentOf(n.actions[2].actionIntent).action)
+    }
+
     /** The core calls [Out.post] again for a nag it already posted (a refresh, a restore): nothing sounds again. */
     @Test fun aPostAlreadyMadeIsOnlyRefreshed() {
         val o = out()

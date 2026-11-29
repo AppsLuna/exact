@@ -147,7 +147,8 @@ internal class State(
 
 /** What happened to a dose that the app records in its history: `fired` (with its [step]), `ignored` (with its
  * reason: `notNow`, her "Agora não", which moves the next step and counts nothing; `timeout`, the alarm rang out),
- * `opened`, `lapsed`. */
+ * `opened`, `lapsed`, and `taken` (the notification's "Tomei" with "Tomei pela notificação" on: the app records the
+ * dose as taken at [at]). */
 internal class Event(val id: Long, val key: String, val kind: String, val reason: String?, val at: Long, val step: Step? = null) {
     fun json(): JSONObject = JSONObject().put("id", id.toString()).put("key", key).put("kind", kind)
         .put("reason", reason ?: JSONObject.NULL).put("step", step?.let { Rules.word(it) } ?: JSONObject.NULL).put("at", at)

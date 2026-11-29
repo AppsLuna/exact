@@ -16,6 +16,7 @@
       "steps": "NagSteps",
       "alarm": "NagAlarm",
       "liveUpdate": "bool",
+      "takeFromNotification": "bool",
       "doses": "NagDose[]",
       "texts": "NagTexts",
       "mascot": "json<any>",
@@ -114,7 +115,7 @@
     "NagEvent": {
       "id": "string",
       "key": "string",
-      "kind": "enum<fired|ignored|opened|lapsed>",
+      "kind": "enum<fired|ignored|opened|lapsed|taken>",
       "reason": "option<enum<notNow|timeout>>",
       "step": "option<enum<notify|again|full|alarm|repeat|deadline>>",
       "at": "number"

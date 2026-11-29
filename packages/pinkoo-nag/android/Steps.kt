@@ -4,7 +4,8 @@
 // tests feed [Post] fixtures. `docs/exact.md` › The gentle reminder, items 1, 4, 9 to 12 and 17.
 //
 // The other way, the surface tells the core what she did, each a way into [Engine]: the reminder's delete intent
-// (`NagReceiver.DISMISS`, `Engine.dismissed`), its "Agora não" (`NagReceiver.NOT_NOW`, `Engine.notNow`), the stop
+// (`NagReceiver.DISMISS`, `Engine.dismissed`), its "Agora não" (`NagReceiver.NOT_NOW`, `Engine.notNow`), its "Tomei"
+// with "Tomei pela notificação" on (`NagReceiver.TAKE`, `Engine.taken`), the stop
 // contract's every path by her ("Parar", the unlock, the power key, a swipe, the nag screen: `Engine.silenced`), the
 // ring's 60 s cap (`Engine.ringOut`, the alarm's `timeout`), the bubble sent to the nest (`Engine.bubbleClosed`), and
 // the nag screen showing a dose, at the unlock too (`Engine.opened`, from `nagScreen`; its "Agora não",

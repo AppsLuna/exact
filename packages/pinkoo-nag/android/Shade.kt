@@ -401,7 +401,8 @@ internal object Shade {
     /**
      * The reminder as [look] says. A reminder: her channel (or the full screen's, silent), the reminder category,
      * not ongoing (a swipe dismisses it anywhere), "Tomei", "Tomo daqui a…" and "Agora não" on every step, and a public
-     * version without the medication's name. The alarm's: the alarm category, ongoing, public with neutral text and
+     * version without the medication's name. "Tomei" opens the nag route to the pinky, or, with "Tomei pela notificação"
+     * on ([Plan.takeFromNotification]), is a broadcast that takes the doses it names without opening the app. The alarm's: the alarm category, ongoing, public with neutral text and
      * "Parar" (a broadcast, so it works on the locked phone); its delete intent stops the ring too. Posted as its fire
      * rings ([Post.fullScreen]), it carries the nag route's full-screen intent whenever the access is granted (Glauco,
      * 2026-11-24): Android turns the screen on and opens the route over the keyguard, ringing until her first touch, or
@@ -428,7 +429,7 @@ internal object Shade {
                     .setPublicVersion(builder(c, look.channel).setContentTitle(t.publicTitle).setContentText(t.publicBody).build())
                     .setContentIntent(activity(c, 1, opening(c, plan, look.lead, "tap")))
                     .setDeleteIntent(broadcast(c, 2, NagReceiver.DISMISS, p.nag))
-                    .addAction(Notification.Action.Builder(null, t.take, activity(c, 3, opening(c, plan, look.lead, "action", "take"))).build())
+                    .addAction(Notification.Action.Builder(null, t.take, take(c, plan, p, look)).build())
                     .addAction(Notification.Action.Builder(null, t.promise, activity(c, 4, opening(c, plan, look.lead, "action", "promise"))).build())
                     .addAction(Notification.Action.Builder(null, t.notNow, broadcast(c, 5, NagReceiver.NOT_NOW, p.nag)).build())
                 picture(c, plan, look.rung)?.let { b.setLargeIcon(it) }
@@ -438,6 +439,11 @@ internal object Shade {
         if (quiet) b.setGroup(QUIET).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         return b.build()
     }
+
+    /** The reminder's "Tomei": with "Tomei pela notificação" on, a broadcast ([NagReceiver.TAKE]); else the nag route,
+     * where the pinky seals it. */
+    private fun take(c: Context, plan: Plan, p: Post, look: Look): PendingIntent =
+        if (plan.takeFromNotification) broadcast(c, 11, NagReceiver.TAKE, p.nag) else activity(c, 3, opening(c, plan, look.lead, "action", "take"))
 
     // MARK: the promise and the notices
 

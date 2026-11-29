@@ -33,16 +33,16 @@ internal object NagFixtures {
     fun mascot(fill: String): JSONObject = JSONObject().put("viewBox", JSONArray(listOf(0, 0, 200, 200)))
         .put("parts", JSONArray().put(JSONObject().put("t", "circle").put("cx", 100).put("cy", 100).put("r", 80).put("fill", fill)))
 
-    /** A plan: No ritmo with Bolinha and Tela cheia on by default. */
+    /** A plan: No ritmo with Bolinha and Tela cheia on by default; [take] is "Tomei pela notificação". */
     fun plan(vararg doses: JSONObject, made: Long = 0, first: Int = 20, then: Int = 15, repeatFirst: Int = 30, repeatEvery: Int = 60,
         repeats: Int = 3, bubble: Boolean = true, fullScreen: Boolean = true, unlock: Boolean = false, volume: Double = 1.0,
-        stock: Boolean = false): JSONObject =
+        stock: Boolean = false, take: Boolean = false): JSONObject =
         JSONObject().put("v", 2).put("made", made).put("zone", "America/Sao_Paulo").put("locale", "en")
             .put("ladder", JSONObject().put("firstMin", first).put("thenMin", then).put("repeatFirstMin", repeatFirst)
                 .put("repeatEveryMin", repeatEvery).put("repeats", repeats))
             .put("steps", JSONObject().put("bubble", bubble).put("fullScreen", fullScreen).put("unlock", unlock))
             .put("alarm", JSONObject().put("volume", volume))
-            .put("liveUpdate", true).put("doses", JSONArray(doses.toList()))
+            .put("liveUpdate", true).put("takeFromNotification", take).put("doses", JSONArray(doses.toList()))
             .put("texts", texts()).put("mascot", JSONObject().put("viewBox", JSONArray(listOf(0, 0, 200, 200))).put("parts", JSONArray()))
             .put("mascots", JSONArray())
             .put("stock", if (stock) JSONObject().put("title", "Low").put("body", "Pill A: 3 left") else JSONObject.NULL)

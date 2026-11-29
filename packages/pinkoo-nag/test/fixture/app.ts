@@ -105,7 +105,7 @@ const SCENARIOS: Record<string, Scenario> = {
 const plan = (now: number, name: string, ds: Dose[], volume: number) => {
   const s = SCENARIOS[name];
   return {
-    v: 2, made: now, zone: '', locale: 'en', ladder: s.ladder, steps: s.steps, alarm: { volume }, liveUpdate: true,
+    v: 2, made: now, zone: '', locale: 'en', ladder: s.ladder, steps: s.steps, alarm: { volume }, liveUpdate: true, takeFromNotification: false,
     // The scenario rides in the dose's key, so `Resend` builds the same plan again from the engine's state.
     doses: ds.map((d, i) => ({ key: `${name}.${i}@${local(d.at)}`, group: local(d.at), name: `Pill ${'ABCD'[i]}`, miss: local(d.at + 24 * 60 * MIN),
       promiseUntil: null, lineSeed: 0, sound: d.sound, alarm: d.alarm })),

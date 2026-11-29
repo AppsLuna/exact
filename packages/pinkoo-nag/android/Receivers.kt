@@ -1,4 +1,5 @@
-// What runs with no session: the alarms, the reminder's "Agora não" and dismissal, the promise notification's dismissal
+// What runs with no session: the alarms, the reminder's "Agora não", "Tomei" (with "Tomei pela notificação" on) and
+// dismissal, the promise notification's dismissal
 // (explicit broadcasts, so the fragment lists no actions for them), and the system's boot, clock, zone, update and
 // exact-alarm broadcasts, and the surface's own (the alarm's and the test's "Parar", the test's waits). Both receivers
 // are direct-boot aware and read only the device-protected store.
@@ -16,6 +17,8 @@ class NagReceiver : BroadcastReceiver() {
         /** [FIRE]'s extra: the request code that fired ([Chain.STEP], [Chain.ALARM], [Chain.BACKUP]). */
         const val BY = "by"
         const val NOT_NOW = "pinkoo.nag.NOT_NOW"
+        /** The reminder's "Tomei" with "Tomei pela notificação" on: the doses it names are taken ([Engine.taken]). */
+        const val TAKE = "pinkoo.nag.TAKE"
         const val DISMISS = "pinkoo.nag.DISMISS"
         const val PROMISE_DISMISSED = "pinkoo.nag.PROMISE_DISMISSED"
     }
@@ -34,6 +37,7 @@ class NagReceiver : BroadcastReceiver() {
                 if (!NagService.starting) NagService.release()
             }
             NOT_NOW -> Engine.notNow(c, nag)
+            TAKE -> Engine.taken(c, nag)
             DISMISS -> Engine.dismissed(c, nag)
             PROMISE_DISMISSED -> Engine.promiseDismissed(c, intent.getLongExtra("at", 0))
             // The surface's own: the alarm's and the test's "Parar" and delete intent; the test's waits.

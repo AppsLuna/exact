@@ -81,6 +81,9 @@ internal class Plan(
     val stock: Stock?, val idle: Idle,
     /** The zone the app built the plan in (IANA), '' when it did not say. */
     val zone: String = "",
+    /** "Tomei pela notificação" (Ajustes, off by default): the reminder's "Tomei" takes the doses it names at the tap,
+     * without opening the app (`NagReceiver.TAKE`); off, it opens the nag route to the pinky. */
+    val takeFromNotification: Boolean = false,
 ) {
     private val madeIn: ZoneId? by lazy { runCatching { ZoneId.of(zone) }.getOrNull() }
 
@@ -144,7 +147,7 @@ internal class Plan(
             val mascots = whole(o.opt("mascots")).let { m -> if (m is JSONArray) objects(m).map(Mascot::parse) else emptyList() }
             return Plan(o.optLong("made"), ladder, steps, alarmVolume, o.optBoolean("liveUpdate", true), doses,
                 Texts(o.optJSONObject("texts") ?: JSONObject()), (whole(o.opt("mascot")) as? JSONObject)?.let(Mascot::parse), mascots,
-                stock, idle, o.optString("zone"))
+                stock, idle, o.optString("zone"), o.optBoolean("takeFromNotification"))
         }
 
         /** The old ladder's two intervals to the nearest pace: Suave (30, 20) to Com calma, Padrão (20, 15) to No ritmo,

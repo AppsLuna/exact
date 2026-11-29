@@ -303,6 +303,56 @@ internal class EngineTest : CoreCase() {
         assertEquals("It waits on Today.", out.confirms.last().second)
     }
 
+    /**
+     * "Tomei pela notificação": the notification's "Tomei" (a broadcast, so nothing opens) takes every dose the post
+     * names at the tap, but a promised one: each is resolved, logged `taken` with its step and the tap's time for the
+     * app to record, the reminder goes and the alarm ringing for them stops; nothing more comes for them, and the
+     * promised dose keeps its deadline. A post that no longer shows takes nothing; a "Tomei" pressed on a post made
+     * before she turned the switch off is still honored.
+     */
+    @Test fun theNotificationsTomeiTakesTheDosesItNamesWithoutOpeningTheApp() {
+        val a = NagFixtures.dose("a@2026-11-18T20:00", "2026-11-18T20:00", "2026-11-19T08:00", "Pill A", alarm = "onTime")
+        val b = NagFixtures.dose("b@2026-11-18T20:00", "2026-11-18T20:00", "2026-11-19T08:00", "Pill B")
+        val c = NagFixtures.dose("c@2026-11-18T20:00", "2026-11-18T20:00", "2026-11-19T08:00", "Pill C")
+        Engine.schedule(app, NagFixtures.plan(a, b, c, take = true), at("2026-11-18T19:00"))
+        deliver(Chain.ALARM)
+        assertNotNull(out.ringing)
+        Engine.resolve(app, listOf("c@2026-11-18T20:00"), "promised", at("2026-11-18T20:30"), at("2026-11-18T20:00") + 20_000)
+        val nag = out.showing!!.nag
+        assertEquals(listOf("Pill A", "Pill B"), out.showing!!.names)
+        out.reset()
+        clock = at("2026-11-18T20:00") + 40_000
+        NagReceiver().onReceive(app, Intent(NagReceiver.TAKE).putExtra("nag", nag))
+        val taken = Store.events(app).filter { it.kind == "taken" }
+        assertEquals(listOf("a@2026-11-18T20:00", "b@2026-11-18T20:00"), taken.map { it.key })
+        assertTrue(taken.all { it.at == clock && it.json().getString("step") == "notify" && it.reason == null })
+        assertTrue("the alarm hadn't rung out", Store.events(app).none { it.reason == "timeout" })
+        assertEquals("resolved", Store.state(app).doses.getValue("a@2026-11-18T20:00").state)
+        assertEquals("resolved", Store.state(app).doses.getValue("b@2026-11-18T20:00").state)
+        assertEquals("open", Store.state(app).doses.getValue("c@2026-11-18T20:00").state)
+        assertTrue("the alarm stops", out.calls.contains("stopRing:answered"))
+        assertNull("nothing left to show: the promised dose waits for its deadline", out.showing)
+        assertEquals("no De novo: the next is the promise's deadline", at("2026-11-18T20:30"), armed(Chain.STEP)!!.triggerAtTime)
+        assertNull(armed(Chain.ALARM))
+        // The same post again: it no longer shows, so nothing is taken twice.
+        NagReceiver().onReceive(app, Intent(NagReceiver.TAKE).putExtra("nag", nag))
+        assertEquals(2, Store.events(app).count { it.kind == "taken" })
+        // The deadline brings the promised dose back alone; its "Tomei" takes it.
+        deliver(Chain.STEP)
+        assertEquals(listOf("Pill C"), out.posts.last().names)
+        NagReceiver().onReceive(app, Intent(NagReceiver.TAKE).putExtra("nag", out.posts.last().nag))
+        assertEquals("c@2026-11-18T20:00", Store.events(app).last { it.kind == "taken" }.key)
+        assertEquals("deadline", Store.events(app).last { it.kind == "taken" }.json().getString("step"))
+        assertEquals("done", g20().state)
+        // A post made while the switch was on, pressed after she turned it off: still taken.
+        NagFixtures.clear(app); out.reset()
+        Engine.schedule(app, NagFixtures.plan(b, take = true), at("2026-11-18T19:00"))
+        deliver(Chain.STEP)
+        Engine.schedule(app, NagFixtures.plan(b, made = 1), at("2026-11-18T20:01"))
+        NagReceiver().onReceive(app, Intent(NagReceiver.TAKE).putExtra("nag", out.posts.last().nag))
+        assertEquals(listOf("b@2026-11-18T20:00"), Store.events(app).filter { it.kind == "taken" }.map { it.key })
+    }
+
     /** "Agora não" on the nag screen (`ignoreNags`): the same move, no confirmation (the app says it). Before the alarm
      * comes next, the notification's confirmation names it. */
     @Test fun theNagScreensAgoraNaoMovesTheSameAndTheAlarmIsNamed() {

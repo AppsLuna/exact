@@ -1,6 +1,6 @@
-// The engine: every way in (a plan, an alarm, "Agora não", a swipe, the nag screen, a resolution, a boot) changes the
-// state by [Rules], then [Engine.refresh] tells Android what to show and play ([Out], the seam in `Steps.kt`) and the
-// alarms are set again.
+// The engine: every way in (a plan, an alarm, "Agora não", "Tomei", a swipe, the nag screen, a resolution, a boot)
+// changes the state by [Rules], then [Engine.refresh] tells Android what to show and play ([Out], the seam in
+// `Steps.kt`) and the alarms are set again.
 //
 // The alarms (`docs/architecture.md` › Nagging on the phone, `docs/exact.md` item 6), each under its own request code,
 // so each set replaces the last of its kind:
@@ -235,6 +235,22 @@ internal object Engine {
         st.confirm = nag; st.confirmUntil = now + CONFIRM_MS
         commit(c, plan, st, events, now, why = "notNow")
         guard("confirm") { out(c, plan).confirm(nag, confirmation(plan, answers)) }
+    }
+
+    /**
+     * The notification's "Tomei" on post [nag] with "Tomei pela notificação" on (a broadcast, so the app doesn't open):
+     * every dose it names is taken now ([Rules.taken]); the reminder goes, an alarm ringing for them stops, and the app
+     * records each dose from its `taken` event the next time its data layer runs. Honored even if she turned the switch
+     * off since the post (a "Tomei" she pressed is never dropped). A post that no longer shows takes nothing.
+     */
+    @Synchronized fun taken(c: Context, nag: Int, now: Long = now()) {
+        val (plan, st) = load(c, now) ?: return
+        val gs = Rules.of(plan, st, nag)
+        if (gs.isEmpty()) return
+        val events = ArrayList<Event>()
+        Rules.ringOut(plan, st, now, events)
+        Rules.taken(plan, st, gs, now, events)
+        commit(c, plan, st, events, now, why = "answered")
     }
 
     /** What the notification says after its "Agora não": the earliest of what comes next, a reminder or the alarm at its
