@@ -538,7 +538,22 @@ component App
 `state` is a record, checked against the entry's state shape at runtime.
 An update's optional third argument is `option<string>` (the alert's title,
 with the default sound); its optional fourth is `option<number>` (the stale
-date in Unix milliseconds). Ending takes `"default"`, `"immediate"`, or a
+date in Unix milliseconds). A start takes the same two, then a start date and
+a sound: `startActivity(kind, state, alert, staleDate, startDate, sound)`, each
+optional (`none` or left out). With `startDate` (Unix milliseconds, a time to
+come), iOS 26 and later create the activity at once as `pending`, answer its
+id, and start it at that time with the app closed and offline; an update or
+an end takes that id meanwhile, and an end cancels it. Its start alerts with
+`alert` as the title and `sound`, a sound file the app bundles (only its name
+counts), or the system's alert sound without one; ActivityKit has no silent
+alert, so a silent start names a silent file. A start without `startDate`
+shows no alert, as ActivityKit's own. Before iOS 26 a start date is refused;
+Android, which has no scheduled start, starts at once.
+
+A state shape with a field `stale: bool` is drawn on iOS with that field
+`true` while the system calls the activity stale (past its stale date), and as
+sent otherwise, so its look can change then with no code running; the app
+sends `false`. Ending takes `"default"`, `"immediate"`, or a
 Unix millisecond dismissal date. A string policy must be one of those literals
 or an `enum<"default", "immediate">` value; arbitrary strings are refused at compile time. Attributes plus state obey the same 4 KB
 bound as the bake. Update and end validate against the generation in which
@@ -548,7 +563,9 @@ compatibility-changing binary update follows LLP 1126.001 §5 Q6’s device gate
 
 `resource activities = exactActivities() as shape Activities` reads a record
 whose fields are `activities: Activity[]`, `frequentPushesEnabled: bool`,
-`linked: bool` (the host packaged its arm), `pushToStartToken:
+`activitiesEnabled: bool` (iOS: the person's Live Activities switch for the
+app, answered again when she turns it; elsewhere true where the host packaged
+its arm), `linked: bool` (the host packaged its arm), `pushToStartToken:
 option<string>` and `pushToStartActivities: PushStartActivity[]`.
 An activity has `id`, `kind`, `state` (a JSON string), `activityState`
 (`pending`, `active`, `stale`, `ended`, `dismissed`), `token: option<string>`

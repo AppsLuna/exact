@@ -16,7 +16,7 @@ pub(super) struct Activities {
 impl Default for Activities {
     fn default() -> Self {
         Self {
-            snapshot: json!({"activities":[],"frequentPushesEnabled":false,"linked":false,"pushToStartToken":null,"pushToStartActivities":[]}),
+            snapshot: json!({"activities":[],"frequentPushesEnabled":false,"activitiesEnabled":false,"linked":false,"pushToStartToken":null,"pushToStartActivities":[]}),
             demanded: false,
             started: false,
             loading: false,
@@ -63,6 +63,8 @@ impl<D: DataSource> Runner<D> {
         let mut next = self.activities.clone();
         next.linked = true;
         next.snapshot["linked"] = Json::Bool(true);
+        // pinkoo C21: a linked host shows activities until it says the person turned them off.
+        next.snapshot["activitiesEnabled"] = Json::Bool(true);
         self.replace_activities(next)
     }
 
@@ -84,7 +86,7 @@ impl<D: DataSource> Runner<D> {
                 "exactActivities takes no arguments".into(),
             ));
         }
-        let value = decode(&self.plan, row.ty, &self.activities.snapshot).ok_or_else(|| DataError::BadArguments("exactActivities answers {linked: bool, activities: Activity[], frequentPushesEnabled: bool, pushToStartToken: option<string>, pushToStartActivities: PushStartActivity[]}; Activity has id, kind, state (JSON string), activityState, token (option<string>), promoted (bool)".into()))?;
+        let value = decode(&self.plan, row.ty, &self.activities.snapshot).ok_or_else(|| DataError::BadArguments("exactActivities answers {linked: bool, activities: Activity[], frequentPushesEnabled: bool, activitiesEnabled: bool, pushToStartToken: option<string>, pushToStartActivities: PushStartActivity[]}; Activity has id, kind, state (JSON string), activityState, token (option<string>), promoted (bool)".into()))?;
         if self.activities.linked && !self.activities.started && !self.activities.loading {
             self.activities.demanded = true;
             self.activities.loading = true;
@@ -106,6 +108,10 @@ impl<D: DataSource> Runner<D> {
         }
         if snapshot.get("pushToStartActivities").is_none() {
             snapshot["pushToStartActivities"] = Json::Array(vec![]);
+        }
+        // pinkoo C21: only Apple's arm reads the person's switch; elsewhere a linked host shows them.
+        if snapshot.get("activitiesEnabled").is_none() {
+            snapshot["activitiesEnabled"] = Json::Bool(self.activities.linked);
         }
         // Only Android's notifications are promoted (LLP 1126 D13).
         for activity in snapshot["activities"].as_array_mut().into_iter().flatten() {
@@ -325,6 +331,99 @@ component App
         let android = r#"{"activities":[{"id":"a","kind":"train","state":"{}","activityState":"active","token":null,"promoted":true}],"frequentPushesEnabled":false}"#;
         r.set_activities(android).unwrap();
         assert_eq!(promoted(&r), json!(true));
+    }
+    // pinkoo C21: the person's Live Activities switch, Apple's alone to read.
+    #[test]
+    fn activities_enabled_is_apples_switch_and_follows_the_link_where_a_host_says_nothing() {
+        let source = SOURCE.replacen(
+            "  frequentPushesEnabled: bool\n",
+            "  frequentPushesEnabled: bool\n  activitiesEnabled: bool\n",
+            1,
+        );
+        let mut r = Runner::boot(
+            contract::compile(&source).unwrap(),
+            NoData,
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let enabled = |r: &Runner<NoData>| {
+            let mut state = String::new();
+            crate::json::typed_json(
+                r.plan(),
+                r.plan().resources[0].ty,
+                r.resource("activities").unwrap(),
+                &mut state,
+            );
+            serde_json::from_str::<Json>(&state).unwrap()["activitiesEnabled"].clone()
+        };
+        assert_eq!(enabled(&r), json!(false));
+        r.link_activities().unwrap();
+        assert_eq!(enabled(&r), json!(true));
+        // Android's reports say nothing of it.
+        r.set_activities(r#"{"activities":[],"frequentPushesEnabled":false}"#)
+            .unwrap();
+        assert_eq!(enabled(&r), json!(true));
+        r.set_activities(r#"{"activities":[],"frequentPushesEnabled":false,"activitiesEnabled":false}"#)
+            .unwrap();
+        assert_eq!(enabled(&r), json!(false));
+    }
+    // pinkoo C21: a start's alert, stale date, scheduled start and sound reach the host in order.
+    #[test]
+    fn a_start_sends_its_alert_stale_date_start_date_and_sound() {
+        let source = SOURCE.replacen(
+            "  action update\n",
+            "  action schedule\n    send started = startActivity(\"train\", State(title=\"🚆\", count=101), some(\"Boarding\"), some(2000), some(1000), some(\"chime.caf\"))\n  action plain\n    send started = startActivity(\"train\", State(title=\"🚆\", count=101), none, none)\n  action update\n",
+            1,
+        );
+        let mut r = Runner::boot(
+            contract::compile(&source).unwrap(),
+            NoData,
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.link_activities().unwrap();
+        for (action, expected) in [
+            (
+                "schedule",
+                json!(["train", {"title":"🚆", "count":101}, "Boarding", 2000, 1000, "chime.caf"]),
+            ),
+            ("plain", json!(["train", {"title":"🚆", "count":101}, null, null])),
+        ] {
+            r.act(action, vec![]).unwrap();
+            let requests = r.take_requests();
+            assert_eq!(requests.len(), 1);
+            let body: Json = serde_json::from_slice(&requests[0].request.body).unwrap();
+            assert_eq!(body["command"], "startActivity");
+            assert_eq!(body["args"], expected);
+            r.fulfill(
+                requests[0].ticket,
+                Outcome::Response(crate::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: br#"{"id":"a"}"#.to_vec(),
+                }),
+            )
+            .unwrap();
+        }
+        // Each has its type, as an update's do, and there is no seventh.
+        for args in [
+            "some(1)",
+            "none, some(\"late\")",
+            "none, none, some(\"soon\")",
+            "none, none, none, some(5)",
+            "none, none, none, none, none",
+        ] {
+            let error = contract::compile(&SOURCE.replace(
+                "startActivity(\"train\", State(title=\"🚆\", count=101))",
+                &format!("startActivity(\"train\", State(title=\"🚆\", count=101), {args})"),
+            ))
+            .unwrap_err();
+            assert!(error.to_string().contains("type-activity-send"), "{args}: {error}");
+        }
     }
     #[test]
     fn typed_sends_land_ids_and_rotating_tokens_reanswer_the_source() {

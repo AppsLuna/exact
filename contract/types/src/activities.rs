@@ -25,12 +25,13 @@ pub(crate) fn send(
         );
     }
     let usage = match name {
-        "startActivity" => "startActivity(kind, state)",
+        // pinkoo C21: a start's alert, stale date, scheduled start (iOS 26) and the alert's sound.
+        "startActivity" => "startActivity(kind, state, alert, staleDate, startDate, sound): alert and sound are option<string>, staleDate and startDate option<number> (Unix milliseconds)",
         "updateActivity" => "updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)",
         _ => "endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds",
     };
     let count = match name {
-        "startActivity" => args.len() == 2,
+        "startActivity" => (2..=6).contains(&args.len()),
         "updateActivity" => (2..=4).contains(&args.len()),
         _ => args.len() == 3,
     };
@@ -57,10 +58,8 @@ pub(crate) fn send(
                     scope,
                     shapes,
                 )
-        } else if i == 2 {
-            Ty::Option(Box::new(Ty::String)).unify(&ty).is_some()
         } else {
-            Ty::Option(Box::new(Ty::Number)).unify(&ty).is_some()
+            option_type(name, i).is_some_and(|want| want.unify(&ty).is_some())
         };
         if !ok {
             return err("type-activity-send", usage, arg.span());
@@ -69,12 +68,16 @@ pub(crate) fn send(
     Ok(())
 }
 
-/// The optional update arguments have fixed types, including a bare `none`.
-/// Lowering uses the same types for the send's baked argument descriptors.
+/// The optional start and update arguments have fixed types, including a bare
+/// `none`. Lowering uses the same types for the send's baked argument descriptors.
 pub fn option_type(name: &str, index: usize) -> Option<Ty> {
     match (name, index) {
-        ("updateActivity", 2) => Some(Ty::Option(Box::new(Ty::String))),
-        ("updateActivity", 3) => Some(Ty::Option(Box::new(Ty::Number))),
+        ("updateActivity" | "startActivity", 2) | ("startActivity", 5) => {
+            Some(Ty::Option(Box::new(Ty::String)))
+        }
+        ("updateActivity" | "startActivity", 3) | ("startActivity", 4) => {
+            Some(Ty::Option(Box::new(Ty::Number)))
+        }
         _ => None,
     }
 }

@@ -38,7 +38,14 @@ struct ExactActivityPlacement: View {
     private var request: ActivityRequest? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let state = try? encoder.encode(context.state.state) else { return nil }
+        // pinkoo C21: a state shape's `stale: bool` field is drawn true while the system calls the activity stale (past
+        // its stale date), so an activity can change its look then with no code running; the app sends false.
+        var value = context.state.state
+        if context.isStale, case .object(var fields) = value, case .bool? = fields["stale"] {
+            fields["stale"] = .bool(true)
+            value = .object(fields)
+        }
+        guard let state = try? encoder.encode(value) else { return nil }
         return ActivityRequest(activityID: context.activityID, kind: context.attributes.kind, generation: context.attributes.generation,
                                shape: context.attributes.shape, stateShape: context.state.shape, state: state)
     }

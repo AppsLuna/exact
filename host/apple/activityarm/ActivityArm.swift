@@ -21,7 +21,9 @@ public typealias ActivityReport = @convention(c) (UnsafeMutableRawPointer?, Unsa
         if processTasks.isEmpty {
             // Subscribe before enumerating, so an activity arriving during recovery is seen.
             processTasks = [Task { for await activity in Live.activityUpdates { observe(activity); publish() } },
-                            Task { for await _ in authorization.frequentPushEnablementUpdates { publish() } }]
+                            Task { for await _ in authorization.frequentPushEnablementUpdates { publish() } },
+                            // pinkoo C21: her Live Activities switch for the app, which she may turn while it runs.
+                            Task { for await _ in authorization.activityEnablementUpdates { publish() } }]
             if #available(iOS 17.2, *), Self.pushes {
                 if let token = Live.pushToStartToken { pushToStartToken = hex(token) }
                 processTasks.append(Task {
@@ -81,6 +83,7 @@ public typealias ActivityReport = @convention(c) (UnsafeMutableRawPointer?, Unsa
         }
         for listener in listeners.values {
             emit(["activities": entries, "frequentPushesEnabled": authorization.frequentPushesEnabled,
+                  "activitiesEnabled": authorization.areActivitiesEnabled,
                   "pushToStartToken": pushToStartToken.map { $0 as Any } ?? NSNull()], to: listener)
         }
         // The final report includes the terminal state. ActivityKit no longer enumerates dismissed instances.
@@ -132,10 +135,26 @@ public typealias ActivityReport = @convention(c) (UnsafeMutableRawPointer?, Unsa
                 let registry = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("plans/activities.json"))) as? [[String: Any]] ?? []
                 guard let entry = registry.first(where: { $0["kind"] as? String == identity }), let shape = entry["shape"] as? String else { throw failure("no activity entry \(identity)") }
                 let attributes = ExactActivityAttributes(kind: identity, generation: directory.lastPathComponent, shape: shape)
-                activity = try Live.request(attributes: attributes, content: content(args[1], attributes: attributes, directory: directory), pushType: entry["push"] as? Bool == true ? .token : nil)
+                // pinkoo C21: `startActivity(kind, state, alert, staleDate, startDate, sound)`, the last four optional.
+                let argument = { (i: Int) -> Any? in args.count > i && !(args[i] is NSNull) ? args[i] : nil }
+                let initial = try content(args[1], attributes: attributes, directory: directory, stale: argument(3))
+                let pushType: PushType? = entry["push"] as? Bool == true ? .token : nil
+                if let start = (argument(4) as? NSNumber).map({ Date(timeIntervalSince1970: $0.doubleValue / 1000) }) {
+                    // iOS 26's scheduled start: the activity is pending until then, and starts with the app closed, with
+                    // the alert (a title, and a sound the app bundles or the system's); ActivityKit has no silent one.
+                    guard #available(iOS 26.0, *) else { throw failure("a scheduled start needs iOS 26") }
+                    guard start > Date() else { throw failure("a scheduled start is a time to come") }
+                    let sound = (argument(5) as? String).map { AlertConfiguration.AlertSound.named(($0 as NSString).lastPathComponent) } ?? .default
+                    let alert = AlertConfiguration(title: LocalizedStringResource(stringLiteral: argument(2) as? String ?? ""), body: "", sound: sound)
+                    activity = try Live.request(attributes: attributes, content: initial, pushType: pushType, style: .standard, alertConfiguration: alert, start: start)
+                } else {
+                    // A start now shows no alert (ActivityKit's request takes none).
+                    activity = try Live.request(attributes: attributes, content: initial, pushType: pushType)
+                }
                 observe(activity)
             } else {
-                guard let existing = Live.activities.first(where: { $0.id == identity }) else { throw failure("no alive activity \(identity)") }
+                // A pending activity (a scheduled start) is this process's own if ActivityKit does not list it.
+                guard let existing = Live.activities.first(where: { $0.id == identity }) ?? live[identity] else { throw failure("no alive activity \(identity)") }
                 activity = existing
                 observe(activity)
                 if name == "updateActivity" {
