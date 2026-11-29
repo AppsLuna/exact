@@ -2,6 +2,7 @@
 
 package pinkoo.nag
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.KeyguardManager
@@ -14,6 +15,7 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
 import dev.exact.canvas.Activations
+import dev.exact.canvas.Cause
 import dev.exact.canvas.Exact
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.ExtensionInvokeTest
@@ -212,6 +214,17 @@ internal class NagModuleTest : SurfaceCase() {
         assertEquals(listOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_ALARM), volumes)
         assertEquals(before, app.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM))
         assertNull(shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    /** The notification ask prompts only under the app's own call (Exact's `Cause`): the onboarding's tap shows
+     * Android's prompt; a call with no cause answers the status and asks nothing. */
+    @Test fun theNotificationAskPromptsOnlyForTheAppsCall() {
+        made()
+        assertTrue(ask("requestNagAccess", JSONObject().put("what", "notifications")).getBoolean("available"))
+        assertNull(shadowOf(activity).lastRequestedPermission)
+        module!!.later("requestNagAccess", JSONObject().put("what", "notifications"), null, Cause.of(JSONObject().put("origin", "app"))) {}
+        idle(1)
+        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
     }
 
     /** A blocked or changed reminder channel opens Android's page for that channel. */

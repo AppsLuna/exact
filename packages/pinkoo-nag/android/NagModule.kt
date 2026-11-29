@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
 import org.json.JSONArray
@@ -66,7 +67,11 @@ class NagModule(context: ExtensionContext) : ExactExtension(context) {
         }
     }
 
-    override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) {
+    override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = later(name, args, null, Cause.none, reply)
+
+    /** Under the call's [cause]: the notification ask (`requestNagAccess`) prompts only for the app's own call, the
+     * onboarding's tap; a call with no cause never prompts. */
+    override fun later(name: String, args: JSONObject, preferred: Any?, cause: Cause, reply: (JSONObject) -> Unit) {
         when (name) {
             "nagStatus" -> reply(status())
             "nagState" -> reply(state())
@@ -112,7 +117,7 @@ class NagModule(context: ExtensionContext) : ExactExtension(context) {
                 }
                 reply(JSONObject().put("locking", locking))
             }
-            "requestNagAccess" -> request(args.optString("what"), args) { reply(status()) }
+            "requestNagAccess" -> request(args.optString("what"), args, cause) { reply(status()) }
             "rehearse" -> {
                 if (context.agent) return reply(JSONObject())
                 if (args.optString("step") !in setOf("notify", "bubble", "full", "alarm")) return reply(JSONObject().put("error", "TypeError"))
@@ -264,7 +269,7 @@ class NagModule(context: ExtensionContext) : ExactExtension(context) {
 
     // MARK: the request: the one screen that grants [what], then the status
 
-    private fun request(what: String, args: JSONObject, done: () -> Unit) {
+    private fun request(what: String, args: JSONObject, cause: Cause, done: () -> Unit) {
         // Do Not Disturb's own page: on a Pixel with Android 15 or later it is Modes, which lists it (the sound page and
         // Notifications no longer have it there). The action is the platform's but hidden from the SDK. Where no app
         // opens it, Android's sound page.
@@ -288,7 +293,7 @@ class NagModule(context: ExtensionContext) : ExactExtension(context) {
         val pkg = Uri.parse("package:${app.packageName}")
         val intent = when (what) {
             "notifications" -> {
-                if (Build.VERSION.SDK_INT >= 33 && notifications() == "prompt") return context.askPermission(Manifest.permission.POST_NOTIFICATIONS, done)
+                if (Build.VERSION.SDK_INT >= 33 && notifications() == "prompt") return context.askPermission(cause, Manifest.permission.POST_NOTIFICATIONS, done)
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
             }
             // A reminder channel's own page (one she blocked or changed): Android keeps her settings, so Pinkoo never
