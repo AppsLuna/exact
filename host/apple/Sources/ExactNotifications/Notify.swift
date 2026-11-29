@@ -89,7 +89,8 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     func deliver(_ response: UNNotificationResponse, to chosen: ExactSession? = nil, done: @escaping () -> Void = {}) {
         switch response.actionIdentifier {
         case UNNotificationDefaultActionIdentifier: break
-        case UNNotificationDismissActionIdentifier: return done()
+        // pinkoo (C18): a dismissal reaches the delegate only from a category that asked for it.
+        case UNNotificationDismissActionIdentifier: return dismissed(response, done: done)
         default: return chose(response, to: chosen, done: done)
         }
         defer { done() }

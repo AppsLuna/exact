@@ -30,6 +30,17 @@ private final class Center: UNUserNotificationCenter {
         Self.posts.append((request, completionHandler))
     }
 
+    static var categories: Set<UNNotificationCategory> = []
+    static var categoryWrites = 0
+    override func getNotificationCategories(completionHandler: @escaping (Set<UNNotificationCategory>) -> Void) {
+        completionHandler(Self.categories)
+    }
+
+    override func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        Self.categories = categories
+        Self.categoryWrites += 1
+    }
+
     static var removed: [String] = []
     override func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         Self.removed.append("pending " + identifiers.joined(separator: ","))
@@ -177,6 +188,43 @@ private extension NotificationsModule {
         check(Center.removed == ["pending dose:1,dose:2", "delivered dose:1,dose:2"], "close: one call each, got \(Center.removed)")
         check(topics == ["notifications.pendingNotifications", "notifications.deliveredNotifications"], "close: the lists change, got \(topics)")
         print("\(Center.removed.count == 2 ? "PASS" : "FAIL") close many")
+        // pinkoo (C18): a post's category options name a derived category, registered with its list's actions
+        // beside the others, once; the post names it.
+        let before = failures
+        let taken = UNNotificationAction(identifier: "taken=r1", title: "Tomei", options: [.foreground])
+        let list = UNNotificationCategory(identifier: "taken,later", actions: [taken], intentIdentifiers: [], options: [])
+        let embedder = UNNotificationCategory(identifier: "embedder", actions: [], intentIdentifiers: [], options: [])
+        Center.categories = [list, embedder]
+        Center.categoryWrites = 0
+        let options = NotificationsModule.categoryOptions(["hiddenPreviewsBodyPlaceholder": "Hora do remédio", "customDismissAction": true])!
+        var named: [String] = []
+        NotificationsModule.registerDerived("taken,later", options) { named.append($0) }
+        NotificationsModule.registerDerived("taken,later", options) { named.append($0) }
+        check(named.count == 2 && named[0] == named[1] && named[0].hasPrefix("taken,later="), "derived: one stable identifier, got \(named)")
+        check(Center.categoryWrites == 1, "derived: registered once, got \(Center.categoryWrites) writes")
+        let derived = Center.categories.first { $0.identifier == named.first }
+        check(derived?.actions == [taken] && derived?.hiddenPreviewsBodyPlaceholder == "Hora do remédio"
+              && derived?.options.contains(.customDismissAction) == true, "derived: the list's actions and the options")
+        check(Center.categories.contains(list) && Center.categories.contains(embedder), "derived: the other categories stay")
+        check(NotificationsModule.categoryOptions(["sound": "chime.caf"]) == nil && NotificationsModule.categoryOptions(nil) == nil
+              && NotificationsModule.categoryOptions(["hiddenPreviewsBodyPlaceholder": ""]) == nil, "derived: no options, no category")
+        let plain = NotificationsModule.derivedCategory("", .init(dismiss: false, placeholder: "Hora"))
+        check(plain.hasPrefix("=") && plain != NotificationsModule.derivedCategory("", .init(dismiss: true, placeholder: "Hora"))
+              && plain != NotificationsModule.derivedCategory("", .init(dismiss: false, placeholder: "Hora!")), "derived: the options set the digest")
+        // A post with the options names the derived category; one without keeps its list's.
+        Center.reads = []; Center.posts = []
+        let poster = NotificationsModule(context: ExactPackageContext(agent: false, session: "derived", changed: { _ in }, log: { _ in },
+                                                                      now: { 0 }, activation: { _, _, _ in [:] }))
+        poster.show(["title": "Hora", "tag": "dose:1", "actions": [["action": "taken"], ["action": "later"]],
+                     "apple": ["hiddenPreviewsBodyPlaceholder": "Hora do remédio", "customDismissAction": true]]) { _ in }
+        read(.authorized)
+        read(.authorized)
+        poster.show(["title": "Hora", "tag": "dose:2", "actions": [["action": "taken"], ["action": "later"]]]) { _ in }
+        read(.authorized)
+        read(.authorized)
+        let posted = Center.posts.map(\.0.content.categoryIdentifier)
+        check(posted == [named.first ?? "?", "taken,later"], "derived: the posts name their categories, got \(posted)")
+        print("\(failures == before ? "PASS" : "FAIL") derived categories")
         return failures
     }
 }

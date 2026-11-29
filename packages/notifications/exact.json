@@ -306,6 +306,16 @@
       "hold": 16
     },
     {
+      "event": "notificationclose",
+      "on": "root",
+      "raised": "activation",
+      "args": [
+        "string",
+        "NotificationEvent"
+      ],
+      "hold": 16
+    },
+    {
       "event": "notificationshow",
       "on": "root",
       "raised": "emit",

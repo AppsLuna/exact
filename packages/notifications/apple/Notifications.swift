@@ -141,12 +141,20 @@ public final class NotificationsModule: NSObject, ExactPackage {
             // The wait from now, once the person answered: `showTrigger` is an instant.
             let wait = at.map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 0
             let trigger = wait > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: max(1, wait), repeats: false) : nil
-            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-            center.add(request) { [self] error in
-                DispatchQueue.main.async { [self] in
-                    if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled"); listsChanged() }
-                    reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:])
+            let add = { [self] in
+                let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+                center.add(request) { [self] error in
+                    DispatchQueue.main.async { [self] in
+                        if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled"); listsChanged() }
+                        reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:])
+                    }
                 }
+            }
+            // pinkoo (C18): a post with category options names its derived category, registered first.
+            guard let options = Self.categoryOptions(args["apple"] as? [String: Any]) else { return add() }
+            Self.registerDerived(content.categoryIdentifier, options) { id in
+                content.categoryIdentifier = id
+                add()
             }
         }
         center.getNotificationSettings { settings in
@@ -182,6 +190,48 @@ public final class NotificationsModule: NSObject, ExactPackage {
         center.removePendingNotificationRequests(withIdentifiers: tags)
         center.removeDeliveredNotifications(withIdentifiers: tags)
         listsChanged()
+    }
+
+    /// pinkoo (C18): a post's category options, which iOS keeps on a category, not on the post: nil without any.
+    struct CategoryOptions: Equatable {
+        let dismiss: Bool
+        let placeholder: String?
+    }
+
+    static func categoryOptions(_ words: [String: Any]?) -> CategoryOptions? {
+        let dismiss = words?["customDismissAction"] as? Bool == true
+        let placeholder = (words?["hiddenPreviewsBodyPlaceholder"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return dismiss || placeholder != nil ? CategoryOptions(dismiss: dismiss, placeholder: placeholder) : nil
+    }
+
+    /// The derived category's identifier: the list's (the host's category, "" for a post without actions), `=`,
+    /// which no action name holds, so the host reads the list back, then a digest of the options (FNV-1a, the
+    /// same on every launch).
+    static func derivedCategory(_ base: String, _ options: CategoryOptions) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in "\(options.dismiss ? 1 : 0)\u{0}\(options.placeholder ?? "")".utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return base + "=" + String(hash, radix: 16)
+    }
+
+    /// Registers the derived category beside the centre's others, with the actions the host registered for its
+    /// list, unless an equal one is there already; then `post` with its identifier. The host keeps a category it
+    /// does not own when it registers its own (NotifyActions.swift). A changed list replaces the derived
+    /// category at its next post; one no post names any more stays registered, as a category costs nothing.
+    static func registerDerived(_ base: String, _ options: CategoryOptions, then post: @escaping (String) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        let id = derivedCategory(base, options)
+        center.getNotificationCategories { categories in
+            let actions = base.isEmpty ? [] : categories.first { $0.identifier == base }?.actions ?? []
+            var flags: UNNotificationCategoryOptions = []
+            if options.dismiss { flags.insert(.customDismissAction) }
+            let made = options.placeholder.map {
+                UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: $0, options: flags)
+            } ?? UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: flags)
+            if !categories.contains(where: { $0.isEqual(made) }) {
+                center.setNotificationCategories(categories.filter { $0.identifier != id }.union([made]))
+            }
+            post(id)
+        }
     }
 
     /// The lists' readers are asked again: after a post, a close, and a return to the front.

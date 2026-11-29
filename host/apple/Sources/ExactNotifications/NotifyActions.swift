@@ -283,9 +283,10 @@ extension NotificationPresenter {
         let request = notification.request
         let push = request.trigger is UNPushNotificationTrigger
         let session: ExactSession?
+        // pinkoo (C18): a post with category options names a derived category; its list is the part before `=`.
+        let category = Self.declaredCategory(request.content.categoryIdentifier)
         if push {
             let candidates = ([chosen].compactMap { $0 } + (app?.sessions ?? [])).filter { $0.state != .destroyed }
-            let category = request.content.categoryIdentifier
             let action = registeredCategories[category]?.first { $0.identifier == response.actionIdentifier }
             session = candidates.first { target in
                 action.map { declared($0.action, in: category, for: target) == $0 } ?? false
@@ -320,10 +321,10 @@ extension NotificationPresenter {
             boot?(session)
             return
         }
-        guard let action = registeredCategories[request.content.categoryIdentifier]?.first(where: { $0.identifier == response.actionIdentifier }),
-              declared(action.action, in: request.content.categoryIdentifier, for: session) == action,
+        guard let action = registeredCategories[category]?.first(where: { $0.identifier == response.actionIdentifier }),
+              declared(action.action, in: category, for: session) == action,
               firstDelivery(request.identifier + "#" + response.actionIdentifier, notification.date) else {
-            FileHandle.standardError.write(Data("notification action refused: \(response.actionIdentifier) is not declared in \(request.content.categoryIdentifier)\n".utf8))
+            FileHandle.standardError.write(Data("notification action refused: \(response.actionIdentifier) is not declared in \(category)\n".utf8))
             return done()
         }
         let reply = action.placeholder == nil ? nil : (response as? UNTextInputNotificationResponse)?.userText ?? ""
@@ -337,6 +338,44 @@ extension NotificationPresenter {
             return done()
         }
         background(raised.session, extension: raised.extension, event: raised.event, args: raised.args, held: held, done: done)
+    }
+
+    /// pinkoo (C18): the declared list a category identifier names: itself, or for a category the package derived
+    /// for a post's options (`<list>=<digest>`, Notifications.swift), the part before `=`, which no action name holds.
+    static func declaredCategory(_ identifier: String) -> String {
+        identifier.firstIndex(of: "=").map { String(identifier[..<$0]) } ?? identifier
+    }
+
+    /// pinkoo (C18): the person dismissed a local post whose derived category asked to hear it
+    /// (`customDismissAction`): `notificationclose`, with the click's arguments, raised as a background action on
+    /// the session that posted it, as a `foreground: false` action is; `done` when the app may be suspended.
+    func dismissed(_ response: UNNotificationResponse, held: OpenAction? = nil, done: @escaping () -> Void) {
+        let notification = response.notification
+        let request = notification.request
+        guard !(request.trigger is UNPushNotificationTrigger),
+              let entry = request.content.userInfo["exact"] as? [AnyHashable: Any],
+              entry["extension"] as? String == "notifications", entry["event"] as? String == "notificationclick",
+              let args = entry["args"] as? String,
+              let session = postingSession(entry), session.state != .destroyed else { return done() }
+        guard session.dataActivated || firstUnlockAvailable() else {
+            session.log("notification dismissal refused: AfterFirstUnlock Keychain marker is inaccessible")
+            return done()
+        }
+        if declarations(for: session, registered: true) == nil || (session.booted && !session.dataActivated) {
+            let open = held ?? hold(session, done: done)
+            guard !open.finished else { return }
+            open.waiting = { [weak self, weak open] in
+                guard let self, let open, !open.finished else { return }
+                dismissed(response, held: open) {
+                    guard let target = open.session else { return open.finish() }
+                    self.settle(target, ended: [open.id])
+                }
+            }
+            boot?(session)
+            return
+        }
+        guard firstDelivery(request.identifier + "#dismiss", notification.date) else { return done() }
+        background(session, extension: "notifications", event: "notificationclose", args: args, held: held, done: done)
     }
 
     /// A push's action: `notificationclick` of `@exact/notifications` with

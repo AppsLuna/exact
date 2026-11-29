@@ -24,7 +24,9 @@
       "interruptionLevel": "enum<passive|active|timeSensitive>",
       "relevanceScore": "number",
       "targetContentIdentifier": "string",
-      "sound": "string"
+      "sound": "string",
+      "hiddenPreviewsBodyPlaceholder": "string",
+      "customDismissAction": "bool"
     }
   },
   "names": [],
