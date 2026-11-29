@@ -664,3 +664,90 @@ fn a_reminder_cannot_be_tapped_at_a_request_boundary_before_its_show() {
     assert_eq!(state(&r)["slots"]["arrived"], "stretch Stretch");
     assert_eq!(state(&r)["notifications"][0]["delivered"], true);
 }
+
+/// pinkoo (C16, C17): the agent answers the lists from its own, the tagged
+/// posts it has not delivered and those it has, and closes many tags in one
+/// call; Android has neither (`NotSupportedError`).
+#[test]
+fn the_lists_answer_pending_and_delivered_posts_and_many_tags_close_at_once() {
+    let app = r#"use pendingNotifications, deliveredNotifications, closeNotifications, ListedNotification from "@exact/notifications"
+component App
+  resource pending = pendingNotifications() as shape ListedNotification[]
+  resource delivered = deliveredNotifications() as shape ListedNotification[]
+  action timed(tag: string, title: string, at: number)
+    showNotification(title=title, tag=tag, data="{}", showTrigger=at)
+  action now(tag: string)
+    showNotification(title="Now", body="b", tag=tag)
+  action untagged
+    showNotification(title="Untagged")
+  action closeMany
+    closeNotifications(tags=["dose:1", "", "dose:3", "gone"])
+  view
+    text "Lists"
+"#;
+    let (_app, mut r) = boot_app(GRANTED, app);
+    r.set_module_target("ios");
+    r.set_time(0.0, 0.0).unwrap();
+    r.extension_agent(r#"{"op":"prefer","permission":{"notifications":"granted"}}"#)
+        .unwrap()
+        .1
+        .unwrap();
+    r.act("now", vec![Value::str("dose:1")]).unwrap();
+    r.act("untagged", vec![]).unwrap();
+    for (tag, at) in [("dose:2", 5000.0), ("dose:3", 9000.0)] {
+        r.act(
+            "timed",
+            vec![Value::str(tag), Value::str(tag), Value::Number(at)],
+        )
+        .unwrap();
+    }
+    r.apply_announced();
+    let tags = |r: &Runner<Source>, name: &str| -> Vec<String> {
+        let s = state(r);
+        (s["resources"][name].as_array().into_iter().flatten())
+            .map(|n| n["tag"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    assert_eq!(tags(&r, "delivered"), ["dose:1"], "{}", state(&r));
+    assert_eq!(tags(&r, "pending"), ["dose:2", "dose:3"], "{}", state(&r));
+    let mut first = state(&r)["resources"]["pending"][0].clone();
+    assert_eq!(first["showTrigger"].as_f64(), Some(5000.0), "{first}");
+    first.as_object_mut().unwrap().remove("showTrigger");
+    assert_eq!(
+        first,
+        serde_json::json!({"tag": "dose:2", "data": "{}", "title": "dose:2", "body": null}),
+    );
+    let now = state(&r)["resources"]["delivered"][0].clone();
+    assert_eq!(
+        (
+            now["body"].clone(),
+            now["data"].clone(),
+            now["showTrigger"].clone()
+        ),
+        (
+            serde_json::json!("b"),
+            serde_json::Value::Null,
+            serde_json::Value::Null
+        ),
+        "{now}"
+    );
+    r.advance(5000.0).unwrap();
+    r.apply_announced();
+    assert_eq!(tags(&r, "delivered"), ["dose:1", "dose:2"], "{}", state(&r));
+    assert_eq!(tags(&r, "pending"), ["dose:3"]);
+    r.act("closeMany", vec![]).unwrap();
+    r.apply_announced();
+    assert_eq!(tags(&r, "delivered"), ["dose:2"], "{}", state(&r));
+    assert_eq!(tags(&r, "pending"), Vec::<String>::new());
+    // The untagged post stays, unlisted.
+    let all = state(&r)["notifications"].clone();
+    assert_eq!(all.as_array().map(Vec::len), Some(2), "{all}");
+    r.set_module_target("android");
+    r.act("closeMany", vec![]).unwrap();
+    let journal = logs(&r);
+    assert!(
+        journal.contains("closeNotifications: refused: NotSupportedError"),
+        "{journal}"
+    );
+    assert_eq!(state(&r)["notifications"].as_array().map(Vec::len), Some(2));
+}

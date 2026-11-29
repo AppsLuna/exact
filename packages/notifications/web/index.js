@@ -81,6 +81,8 @@ export function implementation({ changed, activation, emit, foreground, log = ()
       return null;
     },
     async closeNotification({ tag }) { close(tag); return null; },
+    // pinkoo (C17): many tags in one call.
+    async closeNotifications({ tags = [] }) { for (const tag of tags) close(tag); return null; },
     // pinkoo (C16): the tagged posts waiting on this page's timers, and those still shown.
     async pendingNotifications() { return listed(waiting.keys()); },
     async deliveredNotifications() { return listed(shown.keys()); },

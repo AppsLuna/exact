@@ -29,6 +29,15 @@ private final class Center: UNUserNotificationCenter {
     override func add(_ request: UNNotificationRequest, withCompletionHandler completionHandler: ((Error?) -> Void)? = nil) {
         Self.posts.append((request, completionHandler))
     }
+
+    static var removed: [String] = []
+    override func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
+        Self.removed.append("pending " + identifiers.joined(separator: ","))
+    }
+
+    override func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {
+        Self.removed.append("delivered " + identifiers.joined(separator: ","))
+    }
 }
 
 private extension NotificationsModule {
@@ -158,6 +167,16 @@ private extension NotificationsModule {
               && apple?["showPreviewsSetting"] as? String == "whenAuthenticated" && apple?["alertSetting"] as? String == "enabled",
               "status: the time-sensitive, summary and previews settings, got \(apple ?? [:])")
         print("\(apple?["showPreviewsSetting"] as? String == "whenAuthenticated" ? "PASS" : "FAIL") status settings")
+        // pinkoo (C17): many tags in one call each, empty tags dropped, and the lists' readers asked again.
+        var topics: [String] = []
+        let closer = NotificationsModule(context: ExactPackageContext(agent: false, session: "close", changed: { topics.append($0) }, log: { _ in },
+                                                                      now: { 0 }, activation: { _, _, _ in [:] }))
+        Center.removed = []
+        closer.close(["dose:1", "", "dose:2"])
+        closer.close(["", ""])
+        check(Center.removed == ["pending dose:1,dose:2", "delivered dose:1,dose:2"], "close: one call each, got \(Center.removed)")
+        check(topics == ["notifications.pendingNotifications", "notifications.deliveredNotifications"], "close: the lists change, got \(topics)")
+        print("\(Center.removed.count == 2 ? "PASS" : "FAIL") close many")
         return failures
     }
 }

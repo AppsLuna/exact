@@ -83,6 +83,10 @@ public final class NotificationsModule: NSObject, ExactPackage {
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [self] _, _ in
                     status { status in DispatchQueue.main.async { self.announce(status); reply(status) } }
                 }
+            // pinkoo (C17): many tags in one call, pending and delivered alike, as `closeNotification` closes one.
+            case "closeNotifications":
+                close((args["tags"] as? [Any] ?? []).compactMap { $0 as? String })
+                reply([:])
             // pinkoo (C16): what the system holds for the app, each a tagged post of this module.
             case "pendingNotifications":
                 watch()
@@ -168,6 +172,16 @@ public final class NotificationsModule: NSObject, ExactPackage {
         let content = request.content
         return ["tag": tag, "data": own["data"] ?? NSNull(), "title": content.title,
                 "body": content.body.isEmpty ? NSNull() : content.body, "showTrigger": own["at"] ?? NSNull()]
+    }
+
+    /// pinkoo (C17): each tag's pending and delivered post goes, in one call each; an empty tag is no tag.
+    private func close(_ tags: [String]) {
+        let tags = tags.filter { !$0.isEmpty }
+        guard !tags.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: tags)
+        center.removeDeliveredNotifications(withIdentifiers: tags)
+        listsChanged()
     }
 
     /// The lists' readers are asked again: after a post, a close, and a return to the front.

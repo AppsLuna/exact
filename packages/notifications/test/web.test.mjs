@@ -49,3 +49,23 @@ test('pending and delivered list the tagged posts as posted, and a close or a di
   shown[0].close();
   expect(await impl.deliveredNotifications()).toEqual([]);
 });
+
+// pinkoo (C17): many tags in one call, waiting and shown alike; an empty tag is still no tag.
+test('closeNotifications closes each tag it names and leaves the rest', async () => {
+  const closed = [];
+  globalThis.Notification = class {
+    static permission = 'granted';
+    constructor(title) { this.title = title; }
+    addEventListener() {}
+    close() { closed.push(this.title); this.onclose?.(); }
+  };
+  const impl = implementation({ changed() {}, activation() {}, emit() {}, foreground: () => true });
+  await impl.showNotification({ title: 'a', tag: 'dose:1' });
+  await impl.showNotification({ title: 'b', tag: 'dose:2' });
+  await impl.showNotification({ title: 'c', tag: 'dose:3', showTrigger: Date.now() + 60_000 });
+  await impl.showNotification({ title: 'untagged', tag: '' });
+  expect(await impl.closeNotifications({ tags: ['dose:1', 'dose:3', '', 'gone'] })).toBe(null);
+  expect(closed).toEqual(['a']);
+  expect((await impl.deliveredNotifications()).map(n => n.tag)).toEqual(['dose:2']);
+  expect(await impl.pendingNotifications()).toEqual([]);
+});

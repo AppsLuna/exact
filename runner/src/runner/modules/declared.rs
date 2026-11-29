@@ -543,14 +543,30 @@ impl<D: DataSource> Runner<D> {
             }
         }
         // `"unlist": key`, or `{"key", "kind"}` for the entries of one kind.
-        let (unlist, unkind) = match &sub["unlist"] {
-            Json::Object(u) => (u.get("key").and_then(Json::as_str), u.get("kind")),
-            u => (u.as_str(), None),
+        // pinkoo (C17): `"from"` names the option the keys come from (the key
+        // itself by default), and a list of keys unlists each.
+        let (unlist, unkind, from) = match &sub["unlist"] {
+            Json::Object(u) => (
+                u.get("key").and_then(Json::as_str),
+                u.get("kind"),
+                u.get("from").and_then(Json::as_str),
+            ),
+            u => (u.as_str(), None, None),
         };
         if let Some(key) = unlist {
-            let value = fields.get(key).cloned().unwrap_or(Json::Null);
+            let values = match fields
+                .get(from.unwrap_or(key))
+                .cloned()
+                .unwrap_or(Json::Null)
+            {
+                Json::Array(values) => values,
+                value => vec![value],
+            };
             let lists = self.lists_of(row);
-            for state in lists {
+            for (value, state) in values
+                .into_iter()
+                .flat_map(|v| lists.iter().map(move |s| (v.clone(), s.clone())))
+            {
                 let list = self.list_decl(&extension, &state);
                 if list["launch"] == "notification" && value == "" {
                     continue;
